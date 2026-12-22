@@ -19,6 +19,7 @@ macro_rules! define_none_scale_common {
 
         /// Approximate number of significant digits in base 10.
         pub const DIGITS: u32 = I::DIGITS;
+
         /// Checked addition. Computes `self + rhs`, returning `None` if overflow occurred.
         ///
         /// If you make sure no overflow error, you can use `+` and `+=` instead
@@ -39,6 +40,43 @@ macro_rules! define_none_scale_common {
         #[must_use]
         pub fn checked_sub(self, rhs: Self) -> Option<Self> {
             self.0.checked_sub(&rhs.0).map(Self)
+        }
+
+        /// Saturating addition. Computes `self + rhs`, saturating at the numeric bounds
+        /// instead of overflowing.
+        ///
+        /// Examples:
+        ///
+        /// ```
+        /// // Here we use `ConstScaleFpdec` as example. It's same for `OobScaleFpdec`.
+        /// use primitive_fixed_point_decimal::{ConstScaleFpdec, fpdec};
+        ///
+        /// type Balance = ConstScaleFpdec<i64, 2>;
+        /// assert_eq!(Balance::MAX.saturating_add(fpdec!(1)), Balance::MAX);
+        /// assert_eq!(Balance::MIN.saturating_add(fpdec!(-1)), Balance::MIN);
+        /// ```
+        #[must_use]
+        pub fn saturating_add(self, rhs: Self) -> Self {
+            Self(self.0.saturating_add(rhs.0))
+        }
+
+        /// Saturating subtraction. Computes `self - rhs`, saturating at the numeric bounds
+        /// instead of overflowing.
+        ///
+        /// Examples:
+        ///
+        /// ```
+        /// // Here we use `ConstScaleFpdec` as example. It's same for `OobScaleFpdec`.
+        /// use primitive_fixed_point_decimal::{ConstScaleFpdec, fpdec};
+        ///
+        /// type Balance = ConstScaleFpdec<u64, 2>; // unsigned
+        /// let small: Balance = fpdec!(70);
+        /// let big: Balance = fpdec!(100);
+        /// assert_eq!(small.saturating_sub(big), Balance::ZERO);
+        /// ```
+        #[must_use]
+        pub fn saturating_sub(self, rhs: Self) -> Self {
+            Self(self.0.saturating_sub(rhs.0))
         }
 
         /// Checked multiplication with integer. Computes `self * n`, returning
@@ -67,8 +105,8 @@ macro_rules! define_none_scale_common {
         /// The arguments `a` and `b` could be primitive integers,
         /// `ConstScaleFpdec` or `OobScaleFpdec` with same scale.
         ///
-        /// Compared to calling [`Self::checked_mul_int`] and [`Self::checked_div_int`]
-        /// separately, this can avoid some potential overflow.
+        /// Compared to calculating `*` and `/` separately, this may avoid
+        /// overflow and maybe faster.
         ///
         /// Examples:
         ///
@@ -85,6 +123,9 @@ macro_rules! define_none_scale_common {
         ///
         /// // integer
         /// assert_eq!(margin.checked_mul_ratio(200, 300).unwrap(), fpdec!(20000));
+        ///
+        /// // this would overflow if calculating `*` and `/` separately
+        /// assert!(Balance::MAX.checked_mul_ratio(200, 300).is_some());
         /// ```
         #[must_use]
         pub fn checked_mul_ratio_ext<R>(self, a: R, b: R, rounding: Rounding) -> Option<Self>
@@ -102,6 +143,8 @@ macro_rules! define_none_scale_common {
         ///
         /// If you make sure no overflow or 0-division error, you can use
         /// `/` and `/=` instead for convenience.
+        ///
+        /// Equivalent to [`Self::checked_div_int_ext`] with `Rounding::Round`.
         #[must_use]
         pub fn checked_div_int(self, n: impl Into<I>) -> Option<Self> {
             self.checked_div_int_ext(n, Rounding::Round)
@@ -113,6 +156,113 @@ macro_rules! define_none_scale_common {
         #[must_use]
         pub fn checked_div_int_ext(self, n: impl Into<I>, rounding: Rounding) -> Option<Self> {
             self.0.rounding_div(n.into(), rounding).map(Self)
+        }
+
+        /// Saturating multiplication with integer. Computes `self * rhs`, saturating at
+        /// the numeric bounds instead of overflowing.
+        ///
+        /// Examples:
+        ///
+        /// ```
+        /// // Here we use `ConstScaleFpdec` as example. It's same for `OobScaleFpdec`.
+        /// use primitive_fixed_point_decimal::{ConstScaleFpdec, fpdec};
+        ///
+        /// type Balance = ConstScaleFpdec<i64, 2>;
+        /// assert_eq!(Balance::MAX.saturating_mul_int(2), Balance::MAX);
+        /// assert_eq!(Balance::MAX.saturating_mul_int(-2), Balance::MIN);
+        /// ```
+        #[must_use]
+        pub fn saturating_mul_int(self, n: impl Into<I>) -> Self {
+            let n = n.into();
+            match self.0.checked_mul(&n) {
+                Some(p) => Self(p),
+                None => {
+                    if (self.0 < I::ZERO) == (n < I::ZERO) {
+                        Self::MAX
+                    } else {
+                        Self::MIN
+                    }
+                }
+            }
+        }
+
+        /// Computes `self * a/b`, saturating at the numeric bounds instead of overflowing.
+        ///
+        /// Equivalent to [`Self::saturating_mul_ratio_ext`] with `Rounding::Round`.
+        ///
+        /// # Panics
+        ///
+        /// Panic if `b` is zero.
+        #[must_use]
+        pub fn saturating_mul_ratio<R>(self, a: R, b: R) -> Self
+        where
+            R: IntoRatioInt<I>,
+        {
+            self.saturating_mul_ratio_ext(a, b, Rounding::Round)
+        }
+
+        /// Computes `self * a/b` with rounding, saturating at the numeric bounds instead of overflowing.
+        ///
+        /// # Panics
+        ///
+        /// Panic if `b` is zero.
+        #[must_use]
+        pub fn saturating_mul_ratio_ext<R>(self, a: R, b: R, rounding: Rounding) -> Self
+        where
+            R: IntoRatioInt<I>,
+        {
+            let a = a.to_int();
+            let b = b.to_int();
+            match self.0.calc_mul_div(a, b, rounding) {
+                Some(x) => Self(x),
+                None => {
+                    if b == I::ZERO {
+                        panic!("decimal division by 0");
+                    }
+                    if (self.0 < I::ZERO) ^ (a < I::ZERO) ^ (b < I::ZERO) {
+                        Self::MIN
+                    } else {
+                        Self::MAX
+                    }
+                }
+            }
+        }
+
+        /// Saturating division by integer. Computes `self / n`,
+        /// saturating at the numeric bounds instead of overflowing.
+        ///
+        /// Equivalent to [`Self::saturating_div_int_ext`] with `Rounding::Round`.
+        ///
+        /// # Panics
+        ///
+        /// Panic if `n` is zero.
+        #[must_use]
+        pub fn saturating_div_int(self, n: impl Into<I>) -> Self {
+            self.saturating_div_int_ext(n, Rounding::Round)
+        }
+
+        /// Saturating division by integer with rounding. Computes `self / n`,
+        /// saturating at the numeric bounds instead of overflowing.
+        ///
+        /// # Panics
+        ///
+        /// Panic if `n` is zero.
+        #[must_use]
+        pub fn saturating_div_int_ext(self, n: impl Into<I>, rounding: Rounding) -> Self {
+            let n = n.into();
+            match self.0.rounding_div(n, rounding) {
+                Some(p) => Self(p),
+                None => {
+                    if n == I::ZERO {
+                        panic!("decimal division by 0");
+                    }
+                    if (self.0 < I::ZERO) == (n < I::ZERO) {
+                        Self::MAX
+                    } else {
+                        Self::MIN
+                    }
+                }
+            }
         }
 
         /// Return if zero.
@@ -200,6 +350,17 @@ macro_rules! define_none_scale_common_signed {
                 None
             } else {
                 Some(self.abs())
+            }
+        }
+
+        /// Saturating absolute value. Computes `self.abs()`, returning `MAX` if `self == MIN`
+        /// instead of overflowing.
+        #[must_use]
+        pub fn saturating_abs(self) -> Self {
+            if self == Self::MIN {
+                Self::MAX
+            } else {
+                self.abs()
             }
         }
 
