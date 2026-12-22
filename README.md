@@ -168,8 +168,11 @@ assert_eq!(jpy, fpdec!(180829.71));
 
 However in some scenarios, such as in cryptocurrency exchange, the
 price differences across various markets are very significant. For
-example `81234.0` in BTC/USDT and `0.000004658` in PEPE/USDT. Here
-we need to select different scales for each market. So it's
+example `81234.0` in BTC/USDT and `0.000004658` in PEPE/USDT.
+In this case, you either choose a larger numeric range like `i128`,
+or a floating-point decimal like `rust_decimal`. However, both approaches
+result in [higher memory consumption and slower computation](https://wubingzheng.github.io/en/Decimal-Crates-Comparison.html).
+Another option is to specify a separate scale for each market. So it's
 the *Out-of-band* type:
 
 ```rust
