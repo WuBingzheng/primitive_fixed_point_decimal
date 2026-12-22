@@ -121,6 +121,9 @@ where
     /// the scale of `self`. So the `diff_scale` (which is equal to `S`) is no
     /// more need.
     ///
+    /// The scale `S` must be in range `[-Self::DIGITS, Self::DIGITS]`, otherwise
+    /// the code fails to compile.
+    ///
     /// # Examples
     ///
     /// ```
@@ -146,6 +149,7 @@ where
     where
         J: FpdecInner,
     {
+        const { assert!(S.unsigned_abs() <= I::DIGITS) };
         self.0
             .checked_mul_ext(I::from(rhs.mantissa())?, S, rounding)
             .map(Self)
@@ -229,6 +233,8 @@ where
     /// the scale of `self`. So the `diff_scale` (which is equal to `-S`) is no
     /// more need.
     ///
+    /// The scale `S` must be in range `[-Self::DIGITS, Self::DIGITS]`, otherwise
+    /// the code fails to compile.
     ///
     /// # Examples
     ///
@@ -252,6 +258,7 @@ where
     where
         J: FpdecInner,
     {
+        const { assert!(S.unsigned_abs() <= I::DIGITS) };
         self.0
             .checked_div_ext(I::from(rhs.mantissa())?, -S, rounding)
             .map(Self)
@@ -261,6 +268,10 @@ where
     /// instead of overflowing.
     ///
     /// Equivalent to [`Self::saturating_mul_ext`] with `Rounding::Round`.
+    ///
+    /// # Panics
+    ///
+    /// Panic if `diff_scale` is out of range `[-Self::DIGITS, Self::DIGITS]`.
     #[must_use]
     pub fn saturating_mul<J>(
         self,
@@ -277,6 +288,23 @@ where
     /// instead of overflowing.
     ///
     /// See [`Self::checked_mul_ext`] for more information.
+    ///
+    /// # Panics
+    ///
+    /// Panic if `diff_scale` is out of range `[-Self::DIGITS, Self::DIGITS]`.
+    ///
+    /// # Examples:
+    ///
+    /// ```
+    /// use primitive_fixed_point_decimal::{OobScaleFpdec, fpdec};
+    ///
+    /// type Balance = OobScaleFpdec<i64>;
+    /// type FeeRate = OobScaleFpdec<i16>;
+    ///
+    /// let rate: FeeRate = fpdec!(1.1, 4);
+    /// assert_eq!(Balance::MAX.saturating_mul(rate, 4), Balance::MAX);
+    /// assert_eq!(Balance::MAX.saturating_mul(-rate, 4), Balance::MIN);
+    /// ```
     #[must_use]
     pub fn saturating_mul_ext<J>(
         self,
@@ -300,7 +328,7 @@ where
             })
     }
 
-    /// Saturating multiplication with `ConstScaleFpdec`.  Computes `self * rhs`,
+    /// Saturating multiplication with `ConstScaleFpdec`. Computes `self * rhs`,
     /// saturating at the numeric bounds instead of overflowing.
     ///
     /// Equivalent to [`Self::saturating_mul_const_scale_ext`] with `Rounding::Round`.
@@ -316,6 +344,19 @@ where
     /// saturating at the numeric bounds instead of overflowing.
     ///
     /// See [`Self::checked_mul_const_scale_ext`] for more information.
+    ///
+    /// # Examples:
+    ///
+    /// ```
+    /// use primitive_fixed_point_decimal::{ConstScaleFpdec, OobScaleFpdec, fpdec};
+    ///
+    /// type Balance = OobScaleFpdec<i64>;
+    /// type FeeRate = ConstScaleFpdec<i16, 4>;
+    ///
+    /// let rate: FeeRate = fpdec!(1.1);
+    /// assert_eq!(Balance::MAX.saturating_mul_const_scale(rate), Balance::MAX);
+    /// assert_eq!(Balance::MAX.saturating_mul_const_scale(-rate), Balance::MIN);
+    /// ```
     #[must_use]
     pub fn saturating_mul_const_scale_ext<J, const S: i32>(
         self,
@@ -342,7 +383,7 @@ where
     ///
     /// # Panics
     ///
-    /// Panic if `rhs` is zero.
+    /// Panic if `rhs` is zero, or `diff_scale` is out of range `[-Self::DIGITS, Self::DIGITS]`.
     #[must_use]
     pub fn saturating_div<J>(
         self,
@@ -362,7 +403,20 @@ where
     ///
     /// # Panics
     ///
-    /// Panic if `rhs` is zero.
+    /// Panic if `rhs` is zero, or `diff_scale` is out of range `[-Self::DIGITS, Self::DIGITS]`.
+    ///
+    /// # Examples:
+    ///
+    /// ```
+    /// use primitive_fixed_point_decimal::{OobScaleFpdec, fpdec};
+    ///
+    /// type Balance = OobScaleFpdec<i64>;
+    /// type FeeRate = OobScaleFpdec<i16>;
+    ///
+    /// let rate: FeeRate = fpdec!(0.9, 4);
+    /// assert_eq!(Balance::MAX.saturating_div(rate, -4), Balance::MAX);
+    /// assert_eq!(Balance::MAX.saturating_div(-rate, -4), Balance::MIN);
+    /// ```
     #[must_use]
     pub fn saturating_div_ext<J>(
         self,
@@ -404,7 +458,7 @@ where
         self.saturating_div_const_scale_ext(rhs, Rounding::Round)
     }
 
-    /// Saturating division with `ConstScaleFpdec`.  Computes `self / rhs`,
+    /// Saturating division with `ConstScaleFpdec`. Computes `self / rhs`,
     /// saturating at the numeric bounds instead of overflowing.
     ///
     /// See [`Self::checked_div_const_scale_ext`] for more information.
@@ -412,6 +466,19 @@ where
     /// # Panics
     ///
     /// Panic if `rhs` is zero.
+    ///
+    /// # Examples:
+    ///
+    /// ```
+    /// use primitive_fixed_point_decimal::{ConstScaleFpdec, OobScaleFpdec, fpdec};
+    ///
+    /// type Balance = OobScaleFpdec<i64>;
+    /// type FeeRate = ConstScaleFpdec<i16, 4>;
+    ///
+    /// let rate: FeeRate = fpdec!(0.9);
+    /// assert_eq!(Balance::MAX.saturating_div_const_scale(rate), Balance::MAX);
+    /// assert_eq!(Balance::MAX.saturating_div_const_scale(-rate), Balance::MIN);
+    /// ```
     #[must_use]
     pub fn saturating_div_const_scale_ext<J, const S: i32>(
         self,
@@ -1164,5 +1231,19 @@ mod tests {
         let v: [Dec32; 3] = [fpdec!(0.1, 2), fpdec!(0.2, 2), fpdec!(0.3, 2)];
         let s: Dec32 = v.iter().sum();
         assert_eq!(s, fpdec!(0.6, 2));
+    }
+
+    #[test]
+    #[should_panic(expected = "too big diff_scale")]
+    fn test_saturating_mul_bad_diff_scale() {
+        let two = Dec32::from_mantissa(2);
+        let _ = two.saturating_mul(two, 10);
+    }
+
+    #[test]
+    #[should_panic(expected = "too big diff_scale")]
+    fn test_saturating_div_bad_diff_scale() {
+        let two = Dec32::from_mantissa(2);
+        let _ = two.saturating_div(two, 10);
     }
 }
