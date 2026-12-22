@@ -52,8 +52,7 @@ where
     }
 
     /// Checked multiplication. Computes `self * rhs`, returning `None` if
-    /// overflow occurred or the scale difference `S + S2 - SR` is out of range
-    /// `[-Self::DIGITS, Self::DIGITS]`.
+    /// overflow occurred.
     ///
     /// The type of `rhs` can have different inner integer `J` and scale `S2`
     /// with `self`. The type of result must have the same inner integer `I`
@@ -63,6 +62,9 @@ where
     /// scales of the two multiplicands `S + S2`, then rounding operations
     /// are required and precision may be lost.
     /// You can specify the rounding type.
+    ///
+    /// The scale difference `S + S2 - SR` must be in range
+    /// `[-Self::DIGITS, Self::DIGITS]`, otherwise the code fails to compile.
     ///
     /// # Examples
     ///
@@ -80,6 +82,14 @@ where
     /// let fee: Balance = balance.checked_mul_ext(rate, Rounding::Ceiling).unwrap();
     /// assert_eq!(fee, fpdec!(0.13));
     /// ```
+    ///
+    /// ```compile_fail
+    /// use primitive_fixed_point_decimal::ConstScaleFpdec;
+    /// type Dec = ConstScaleFpdec<i32, 6>;
+    ///
+    /// // `S + S2 - SR` = 6 + 6 - 0 = 12 > DIGITS (9), so this fails to compile.
+    /// let _: ConstScaleFpdec<i32, 0> = Dec::ZERO.checked_mul(Dec::ZERO).unwrap();
+    /// ```
     #[must_use]
     pub fn checked_mul_ext<J, const S2: i32, const SR: i32>(
         self,
@@ -89,6 +99,7 @@ where
     where
         J: FpdecInner,
     {
+        const { assert!((S + S2 - SR).unsigned_abs() <= I::DIGITS) };
         self.0
             .checked_mul_ext(I::from(rhs.0)?, S + S2 - SR, rounding)
             .map(ConstScaleFpdec)
@@ -113,12 +124,14 @@ where
     }
 
     /// Checked division. Computes `self / rhs`, returning `None` if
-    /// division by 0, or overflow occurred, or the scale difference
-    /// `S - S2 - SR` is out of range `[-Self::DIGITS, Self::DIGITS]`.
+    /// division by 0, or overflow occurred.
     ///
     /// The type of `rhs` can have different inner integer `J` and scale `S2`
     /// with `self`. The type of result must have the same inner integer `I`
     /// while have different scale `SR`.
+    ///
+    /// The scale difference `S - S2 - SR` must be in range
+    /// `[-Self::DIGITS, Self::DIGITS]`, otherwise the code fails to compile.
     ///
     /// You can specify the rounding type.
     ///
@@ -135,6 +148,14 @@ where
     /// let balance: Balance = fee.checked_div_ext(rate, Rounding::Ceiling).unwrap();
     /// assert_eq!(balance, fpdec!(4.34));
     /// ```
+    ///
+    /// ```compile_fail
+    /// use primitive_fixed_point_decimal::ConstScaleFpdec;
+    /// type Dec = ConstScaleFpdec<i32, 6>;
+    ///
+    /// // `S - S2 - SR` = 6 - 6 - 12 = -12 > DIGITS (9), so this fails to compile.
+    /// let _: ConstScaleFpdec<i32, 12> = Dec::ZERO.checked_div(Dec::ZERO).unwrap();
+    /// ```
     #[must_use]
     pub fn checked_div_ext<J, const S2: i32, const SR: i32>(
         self,
@@ -144,6 +165,7 @@ where
     where
         J: FpdecInner,
     {
+        const { assert!((S - S2 - SR).unsigned_abs() <= I::DIGITS) };
         self.0
             .checked_div_ext(I::from(rhs.0)?, S - S2 - SR, rounding)
             .map(ConstScaleFpdec)
@@ -168,6 +190,19 @@ where
     /// instead of overflowing.
     ///
     /// See [`Self::checked_mul_ext`] for more information.
+    ///
+    /// Examples:
+    ///
+    /// ```
+    /// use primitive_fixed_point_decimal::{ConstScaleFpdec, fpdec};
+    ///
+    /// type Balance = ConstScaleFpdec<i64, 2>;
+    /// type FeeRate = ConstScaleFpdec<i16, 4>;
+    ///
+    /// let rate: FeeRate = fpdec!(1.1);
+    /// assert_eq!(Balance::MAX.saturating_mul(rate), Balance::MAX);
+    /// assert_eq!(Balance::MAX.saturating_mul(-rate), Balance::MIN);
+    /// ```
     #[must_use]
     pub fn saturating_mul_ext<J, const S2: i32, const SR: i32>(
         self,
@@ -178,9 +213,6 @@ where
         J: FpdecInner,
     {
         self.checked_mul_ext(rhs, rounding).unwrap_or_else(|| {
-            if (S + S2 - SR).unsigned_abs() > Self::DIGITS {
-                panic!("decimal division with too big diff_scale")
-            }
             if (self.0 < I::ZERO) == (rhs.0 < J::ZERO) {
                 ConstScaleFpdec::<I, SR>::MAX
             } else {
@@ -216,6 +248,19 @@ where
     /// # Panics
     ///
     /// Panic if `rhs` is zero.
+    ///
+    /// # Examples:
+    ///
+    /// ```
+    /// use primitive_fixed_point_decimal::{ConstScaleFpdec, fpdec};
+    ///
+    /// type Balance = ConstScaleFpdec<i64, 2>;
+    /// type FeeRate = ConstScaleFpdec<i16, 4>;
+    ///
+    /// let rate: FeeRate = fpdec!(0.9);
+    /// assert_eq!(Balance::MAX.saturating_div(rate), Balance::MAX);
+    /// assert_eq!(Balance::MAX.saturating_div(-rate), Balance::MIN);
+    /// ```
     #[must_use]
     pub fn saturating_div_ext<J, const S2: i32, const SR: i32>(
         self,
@@ -228,9 +273,6 @@ where
         self.checked_div_ext(rhs, rounding).unwrap_or_else(|| {
             if rhs.is_zero() {
                 panic!("decimal division by 0")
-            }
-            if (S - S2 - SR).unsigned_abs() > Self::DIGITS {
-                panic!("decimal division with too big diff_scale")
             }
             if (self.0 < I::ZERO) == (rhs.0 < J::ZERO) {
                 ConstScaleFpdec::<I, SR>::MAX
@@ -771,16 +813,6 @@ mod tests {
         assert_eq!(two_n6.checked_mul(two_p3), four_p3.checked_mul_int(1000000));
         assert_eq!(two_p6.checked_mul(two_n3), four_p6.checked_mul_int(1000));
         assert_eq!(two_n12.checked_mul(two_p12), four_p3.checked_mul_int(1000));
-
-        // S + S2 - SR > 9
-        assert_eq!(two_p6.checked_mul::<_, 6, 0>(two_p6), None);
-        assert_eq!(two_p12.checked_mul::<_, 6, 6>(two_p6), None);
-        assert_eq!(two_p6.checked_mul::<_, -6, -10>(two_n6), None);
-
-        // S + S2 - SR < -9
-        assert_eq!(two_n6.checked_mul::<_, -6, 0>(two_n6), None);
-        assert_eq!(two_n12.checked_mul::<_, -6, -6>(two_n6), None);
-        assert_eq!(two_n6.checked_mul::<_, 6, 10>(two_p6), None);
     }
 
     #[test]
@@ -814,12 +846,6 @@ mod tests {
         assert_eq!(min_p6.checked_mul::<_, 6, 6>(min_p6), None);
         assert_eq!(min_p6.checked_mul::<_, 6, 6>(ten_p6), None);
         assert_eq!(half_min_p6.checked_mul::<_, 6, 6>(ten_p6), None);
-
-        // diff_scale out of range [-9, 9]
-        assert_eq!(max_p6.checked_mul::<_, 6, 2>(max_p6), None);
-        assert_eq!(ten_p6.checked_mul::<_, 6, 2>(ten_p6), None);
-        assert_eq!(max_p6.checked_mul::<_, 6, -22>(max_p6), None);
-        assert_eq!(ten_p6.checked_mul::<_, 6, -22>(ten_p6), None);
     }
 
     #[test]
@@ -836,7 +862,6 @@ mod tests {
         let zero_n6 = ConstScaleFpdec::<i32, -6>::ZERO;
 
         let four_p12: ConstScaleFpdec<i32, 12> = fpdec!(4e-12);
-        let four_n12: ConstScaleFpdec<i32, -12> = fpdec!(4e+12);
         let four_p6: ConstScaleFpdec<i32, 6> = fpdec!(4e-6);
         let four_n6: ConstScaleFpdec<i32, -6> = fpdec!(4e+6);
         let four_p3: ConstScaleFpdec<i32, 3> = fpdec!(4e-3);
@@ -863,16 +888,6 @@ mod tests {
         assert_eq!(four_n6.checked_div(two_n3), two_0.checked_mul_int(1000));
         assert_eq!(four_n6.checked_div(two_p3), two_n6.checked_mul_int(1000));
         assert_eq!(four_p6.checked_div(two_n3), two_p12.checked_mul_int(1000));
-
-        // S - S2 - SR > 9
-        assert_eq!(four_p6.checked_div::<_, 6, -10>(two_p6), None);
-        assert_eq!(four_p12.checked_div::<_, 6, -6>(two_p6), None);
-        assert_eq!(four_p6.checked_div::<_, -6, 0>(two_n6), None);
-
-        // S - S2 - SR < -9
-        assert_eq!(four_n6.checked_div::<_, -6, 10>(two_n6), None);
-        assert_eq!(four_n12.checked_div::<_, -6, 6>(two_n6), None);
-        assert_eq!(four_n6.checked_div::<_, 6, 0>(two_p6), None);
     }
 
     #[test]
@@ -896,12 +911,6 @@ mod tests {
         assert_eq!(half_max_p6.checked_div::<_, 6, 6>(cent_p6), None);
         assert_eq!(min_p6.checked_div::<_, 6, 6>(cent_p6), None);
         assert_eq!(half_min_p6.checked_div::<_, 6, 6>(cent_p6), None);
-
-        // diff_scale out of range [-9, 9]
-        assert_eq!(max_p6.checked_div::<_, 6, 10>(max_p6), None);
-        assert_eq!(cent_p6.checked_div::<_, 6, 10>(cent_p6), None);
-        assert_eq!(max_p6.checked_div::<_, 6, -10>(max_p6), None);
-        assert_eq!(cent_p6.checked_div::<_, 6, -10>(cent_p6), None);
     }
 
     type Dec32p2 = ConstScaleFpdec<i32, 2>;
