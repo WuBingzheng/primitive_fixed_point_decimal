@@ -1,3 +1,7 @@
+# v1.7.0 (2026-12-22)
+
+- Add `saturating_*` operations.
+
 # v1.6.0 (2026-10-31)
 
 - Add `bytemuck` feature.
