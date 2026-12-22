@@ -149,6 +149,97 @@ where
             .map(ConstScaleFpdec)
     }
 
+    /// Saturating multiplication. Computes `self * rhs`, saturating at the numeric bounds
+    /// instead of overflowing.
+    ///
+    /// Equivalent to [`Self::saturating_mul_ext`] with `Rounding::Round`.
+    #[must_use]
+    pub fn saturating_mul<J, const S2: i32, const SR: i32>(
+        self,
+        rhs: ConstScaleFpdec<J, S2>,
+    ) -> ConstScaleFpdec<I, SR>
+    where
+        J: FpdecInner,
+    {
+        self.saturating_mul_ext(rhs, Rounding::Round)
+    }
+
+    /// Saturating multiplication. Computes `self * rhs`, saturating at the numeric bounds
+    /// instead of overflowing.
+    ///
+    /// See [`Self::checked_mul_ext`] for more information.
+    #[must_use]
+    pub fn saturating_mul_ext<J, const S2: i32, const SR: i32>(
+        self,
+        rhs: ConstScaleFpdec<J, S2>,
+        rounding: Rounding,
+    ) -> ConstScaleFpdec<I, SR>
+    where
+        J: FpdecInner,
+    {
+        self.checked_mul_ext(rhs, rounding).unwrap_or_else(|| {
+            if (S + S2 - SR).unsigned_abs() > Self::DIGITS {
+                panic!("decimal division with too big diff_scale")
+            }
+            if (self.0 < I::ZERO) == (rhs.0 < J::ZERO) {
+                ConstScaleFpdec::<I, SR>::MAX
+            } else {
+                ConstScaleFpdec::<I, SR>::MIN
+            }
+        })
+    }
+
+    /// Saturating division. Computes `self / rhs`, saturating at the numeric bounds
+    /// instead of overflowing.
+    ///
+    /// Equivalent to [`Self::saturating_div_ext`] with `Rounding::Round`.
+    ///
+    /// # Panics
+    ///
+    /// Panic if `rhs` is zero.
+    #[must_use]
+    pub fn saturating_div<J, const S2: i32, const SR: i32>(
+        self,
+        rhs: ConstScaleFpdec<J, S2>,
+    ) -> ConstScaleFpdec<I, SR>
+    where
+        J: FpdecInner,
+    {
+        self.saturating_div_ext(rhs, Rounding::Round)
+    }
+
+    /// Saturating division. Computes `self / rhs`, saturating at the numeric bounds
+    /// instead of overflowing.
+    ///
+    /// See [`Self::checked_div_ext`] for more information.
+    ///
+    /// # Panics
+    ///
+    /// Panic if `rhs` is zero.
+    #[must_use]
+    pub fn saturating_div_ext<J, const S2: i32, const SR: i32>(
+        self,
+        rhs: ConstScaleFpdec<J, S2>,
+        rounding: Rounding,
+    ) -> ConstScaleFpdec<I, SR>
+    where
+        J: FpdecInner,
+    {
+        self.checked_div_ext(rhs, rounding).unwrap_or_else(|| {
+            if rhs.is_zero() {
+                panic!("decimal division by 0")
+            }
+            if (S - S2 - SR).unsigned_abs() > Self::DIGITS {
+                panic!("decimal division with too big diff_scale")
+            }
+            if (self.0 < I::ZERO) == (rhs.0 < J::ZERO) {
+                ConstScaleFpdec::<I, SR>::MAX
+            } else {
+                ConstScaleFpdec::<I, SR>::MIN
+            }
+        })
+    }
+
     /// Round the decimal at the specified scale.
     ///
     /// Equivalent to [`Self::round_ext`] with `Rounding::Round`.
