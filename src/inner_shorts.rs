@@ -254,7 +254,7 @@ impl FpdecInner for u64 {
             Rounding::Round => exp / 2, // exp is even
         };
 
-        if self.leading_zeros() + b.leading_zeros() >= 64 + 1 {
+        if self.leading_zeros() + b.leading_zeros() >= 64 + 2 {
             // happy path, (self * b + extra) is not overflow
             let divident = self * b + extra;
 
