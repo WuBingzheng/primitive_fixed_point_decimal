@@ -134,7 +134,7 @@ impl FpdecInner for i128 {
             Rounding::Ceiling => if is_pos { exp - 1 } else { 0 },
         } as u128;
 
-        let uq = if ua.leading_zeros() + ub.leading_zeros() >= 128 + 2 {
+        let uq = if ua.leading_zeros() + ub.leading_zeros() >= 128 + 3 {
             // happy path, (self * b + extra) is not overflow 128-bit
             let divident = ua * ub + extra;
 
@@ -276,7 +276,7 @@ impl FpdecInner for u128 {
             Rounding::Round => exp / 2, // exp is even
         };
 
-        if self.leading_zeros() + b.leading_zeros() >= 128 + 2 {
+        if self.leading_zeros() + b.leading_zeros() >= 128 + 3 {
             // happy path, (self * b + extra) is not overflow
             let divident = self * b + extra;
 
