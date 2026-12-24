@@ -6,7 +6,7 @@ use core::{fmt, num::ParseIntError, ops, str::FromStr};
 
 #[allow(unused_imports)]
 use num_traits::float::FloatCore; // used only for `no_std`
-use num_traits::{cast::FromPrimitive, Num, Signed};
+use num_traits::{cast::FromPrimitive, Num, PrimInt, Signed};
 
 /// Const-scale fixed-point decimal.
 ///
@@ -294,7 +294,7 @@ where
     ///
     /// Return the original decimal if `scale >= S`.
     ///
-    /// If rounding overflows, the result saturates to [`MAX`] or [`MIN`].
+    /// If rounding overflows, the result saturates to `MAX` or `MIN`.
     /// A saturated result may not be aligned to the requested scale.
     ///
     /// Examples:
@@ -616,7 +616,7 @@ where
 impl<I, J, const S: i32> ops::Mul<J> for ConstScaleFpdec<I, S>
 where
     I: FpdecInner,
-    J: Into<I> + Num, // the `Num` to avoid conflicting implementations only
+    J: Into<I> + PrimInt, // the `PrimInt` to avoid conflicting implementations only
 {
     type Output = Self;
     fn mul(self, rhs: J) -> Self::Output {
@@ -666,7 +666,7 @@ where
 impl<I, J, const S: i32> ops::Div<J> for ConstScaleFpdec<I, S>
 where
     I: FpdecInner,
-    J: Into<I> + Num,
+    J: Into<I> + PrimInt,
 {
     type Output = Self;
     fn div(self, rhs: J) -> Self::Output {
@@ -706,7 +706,7 @@ where
 impl<I, J, const S: i32> ops::MulAssign<J> for ConstScaleFpdec<I, S>
 where
     I: FpdecInner,
-    J: Into<I> + Num,
+    J: Into<I> + PrimInt,
 {
     fn mul_assign(&mut self, rhs: J) {
         *self = *self * rhs;
@@ -727,7 +727,7 @@ where
 impl<I, J, const S: i32> ops::DivAssign<J> for ConstScaleFpdec<I, S>
 where
     I: FpdecInner,
-    J: Into<I> + Num,
+    J: Into<I> + PrimInt,
 {
     fn div_assign(&mut self, rhs: J) {
         *self = *self / rhs;

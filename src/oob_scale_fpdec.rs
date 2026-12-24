@@ -4,7 +4,7 @@ use crate::{IntoRatioInt, ParseError, Rounding};
 
 use core::{fmt, num::ParseIntError, ops, str::FromStr};
 
-use num_traits::{cast::FromPrimitive, float::FloatCore, Num, Signed};
+use num_traits::{cast::FromPrimitive, float::FloatCore, Num, PrimInt, Signed};
 
 /// Out-of-band-scale fixed-point decimal.
 ///
@@ -514,7 +514,7 @@ where
     /// The argument `diff_scale` is `original_scale - round_scale`.
     /// Return the original decimal if `diff_scale <= 0`.
     ///
-    /// If rounding overflows, the result saturates to [`MAX`] or [`MIN`].
+    /// If rounding overflows, the result saturates to `MAX` or `MIN`.
     /// A saturated result may not be aligned to the requested scale.
     ///
     /// Examples:
@@ -779,7 +779,7 @@ where
 impl<I, J> ops::Mul<J> for OobScaleFpdec<I>
 where
     I: FpdecInner,
-    J: Into<I> + Num,
+    J: Into<I> + PrimInt,
 {
     type Output = Self;
     fn mul(self, rhs: J) -> Self::Output {
@@ -813,7 +813,7 @@ where
 impl<I, J> ops::Div<J> for OobScaleFpdec<I>
 where
     I: FpdecInner,
-    J: Into<I> + Num,
+    J: Into<I> + PrimInt,
 {
     type Output = Self;
     fn div(self, rhs: J) -> Self::Output {
@@ -859,7 +859,7 @@ where
 impl<I, J> ops::MulAssign<J> for OobScaleFpdec<I>
 where
     I: FpdecInner,
-    J: Into<I> + Num,
+    J: Into<I> + PrimInt,
 {
     fn mul_assign(&mut self, rhs: J) {
         *self = *self * rhs;
@@ -879,7 +879,7 @@ where
 impl<I, J> ops::DivAssign<J> for OobScaleFpdec<I>
 where
     I: FpdecInner,
-    J: Into<I> + Num,
+    J: Into<I> + PrimInt,
 {
     fn div_assign(&mut self, rhs: J) {
         *self = *self / rhs;
