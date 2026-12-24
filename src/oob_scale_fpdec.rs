@@ -514,19 +514,26 @@ where
     /// The argument `diff_scale` is `original_scale - round_scale`.
     /// Return the original decimal if `diff_scale <= 0`.
     ///
+    /// If rounding overflows, the result saturates to [`MAX`] or [`MIN`].
+    /// A saturated result may not be aligned to the requested scale.
+    ///
     /// Examples:
     ///
     /// ```
     /// use primitive_fixed_point_decimal::{OobScaleFpdec, Rounding, fpdec};
-    /// type Price = OobScaleFpdec<i64>;
+    /// type Price = OobScaleFpdec<i16>;
     ///
-    /// let price: Price = fpdec!(12.12345678, 8); // scale=8
+    /// let price: Price = fpdec!(12.08, 2); // scale=2
     ///
-    /// assert_eq!(price.round_diff(8 - 6), // reduce 2 scale
-    ///     fpdec!(12.123457, 8)); // `Rounding::Round` as default
+    /// assert_eq!(price.round_diff(2 - 1), // round precision from 2 to 1
+    ///     fpdec!(12.1, 2)); // `Rounding::Round` as default
     ///
-    /// assert_eq!(price.round_diff_ext(8 - 6, Rounding::Floor),
-    ///     fpdec!(12.123456, 8));
+    /// assert_eq!(price.round_diff_ext(2 - 1, Rounding::Floor),
+    ///     fpdec!(12.0, 2));
+    ///
+    /// // saturates if overflow, and the result is not aligned to 0.1
+    /// let big: Price = fpdec!(327.65, 2); // near to MAX
+    /// assert_eq!(big.round_diff_ext(2 - 1, Rounding::Ceiling), fpdec!(327.67, 2));
     /// ```
     #[must_use]
     pub fn round_diff_ext(self, diff_scale: i32, rounding: Rounding) -> Self {
