@@ -144,7 +144,7 @@ pub trait FpdecInner:
 
     // diff_scale = scale (src - dst)
     //
-    // If rounding overflows, the result saturates to [`MAX`] or [`MIN`].
+    // If rounding overflows, the result saturates to `MAX` or `MIN`.
     // A saturated result may not be aligned to the requested scale.
     fn round_diff_with_rounding(self, diff_scale: i32, rounding: Rounding) -> Self {
         if diff_scale <= 0 {
