@@ -294,17 +294,24 @@ where
     ///
     /// Return the original decimal if `scale >= S`.
     ///
+    /// If rounding overflows, the result saturates to [`MAX`] or [`MIN`].
+    /// A saturated result may not be aligned to the requested scale.
+    ///
     /// Examples:
     ///
     /// ```
     /// use primitive_fixed_point_decimal::{ConstScaleFpdec, Rounding, fpdec};
-    /// type Price = ConstScaleFpdec<i64, 8>;
+    /// type Price = ConstScaleFpdec<i16, 2>;
     ///
-    /// let price: Price = fpdec!(12.12345678);
+    /// let price: Price = fpdec!(12.08);
     ///
-    /// assert_eq!(price.round(6), fpdec!(12.123457)); // `Rounding::Round` as default
+    /// assert_eq!(price.round(1), fpdec!(12.1)); // `Rounding::Round` as default
     ///
-    /// assert_eq!(price.round_ext(6, Rounding::Floor), fpdec!(12.123456));
+    /// assert_eq!(price.round_ext(1, Rounding::Floor), fpdec!(12.0));
+    ///
+    /// // saturates if overflow, and the result is not aligned to 0.1
+    /// let big: Price = fpdec!(327.65); // near to MAX
+    /// assert_eq!(big.round_ext(1, Rounding::Ceiling), fpdec!(327.67));
     /// ```
     #[must_use]
     pub fn round_ext(self, scale: i32, rounding: Rounding) -> Self {

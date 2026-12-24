@@ -143,6 +143,9 @@ pub trait FpdecInner:
     }
 
     // diff_scale = scale (src - dst)
+    //
+    // If rounding overflows, the result saturates to [`MAX`] or [`MIN`].
+    // A saturated result may not be aligned to the requested scale.
     fn round_diff_with_rounding(self, diff_scale: i32, rounding: Rounding) -> Self {
         if diff_scale <= 0 {
             return self;
@@ -152,7 +155,17 @@ pub trait FpdecInner:
             None => Self::ZERO,
             Some(exp) => {
                 // self / exp * exp
-                self.rounding_div(exp, rounding).unwrap() * exp
+                self.rounding_div(exp, rounding)
+                    .unwrap()
+                    .checked_mul(&exp)
+                    .unwrap_or_else(|| {
+                        // saturating
+                        if self >= Self::ZERO {
+                            Self::MAX
+                        } else {
+                            Self::MIN
+                        }
+                    })
             }
         }
     }
