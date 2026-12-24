@@ -147,6 +147,10 @@ There are 2 ways to specify the scale: *const* and *out-of-band*:
   and apply it in the following operations later. For example,
   `OobScaleFpdec<i64>` takes no scale information.
 
+> **Naming discussion:** See
+> [issue #17](https://github.com/WuBingzheng/primitive_fixed_point_decimal/issues/17)
+> for a possible rename of `ConstScaleFpdec` / `OobScaleFpdec`.
+
 Generally, the *const* type is more convenient and suitable for most
 scenarios. For example, in traditional currency exchange, you can use
 `ConstScaleFpdec<i64, 2>` to represent balance, e.g. `1234.56` USD and
