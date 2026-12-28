@@ -686,4 +686,267 @@ mod tests {
             }
         }
     }
+
+    // Independent bit-by-bit 256-by-128 reference division oracle.
+    fn ref_div_rem_256_by_128(hi: u128, lo: u128, d: u128) -> Option<(u128, u128)> {
+        if d == 0 || hi >= d {
+            return None;
+        }
+        let mut q = 0u128;
+        let mut r = hi;
+        for i in (0..128).rev() {
+            let bit = (lo >> i) & 1;
+            let carry = r >> 127;
+            r = (r << 1) | bit;
+            if carry != 0 || r >= d {
+                r = r.wrapping_sub(d);
+                q |= 1u128 << i;
+            }
+        }
+        Some((q, r))
+    }
+
+    fn ref_u128_calc_mul_div(a: u128, b: u128, c: u128, rounding: Rounding) -> Option<u128> {
+        let (hi, lo) = mul2(a, b);
+        let (q, r) = ref_div_rem_256_by_128(hi, lo, c)?;
+        if r == 0 {
+            return Some(q);
+        }
+        let inc = match rounding {
+            Rounding::Floor | Rounding::TowardsZero => false,
+            Rounding::Ceiling | Rounding::AwayFromZero => true,
+            Rounding::Round => r >= c - r,
+        };
+        if inc {
+            q.checked_add(1)
+        } else {
+            Some(q)
+        }
+    }
+
+    fn ref_i128_calc_mul_div(a: i128, b: i128, c: i128, rounding: Rounding) -> Option<i128> {
+        if c == 0 {
+            return None;
+        }
+        let (hi, lo) = mul2(a.unsigned_abs(), b.unsigned_abs());
+        let uc = c.unsigned_abs();
+        let (q, r) = ref_div_rem_256_by_128(hi, lo, uc)?;
+        let is_neg = (a ^ b ^ c) < 0;
+        let inc = if r == 0 {
+            false
+        } else {
+            match rounding {
+                Rounding::TowardsZero => false,
+                Rounding::AwayFromZero => true,
+                Rounding::Floor => is_neg,
+                Rounding::Ceiling => !is_neg,
+                Rounding::Round => r >= uc - r,
+            }
+        };
+        let q = q.checked_add(inc as u128)?;
+        if is_neg {
+            if q > (i128::MAX as u128) + 1 {
+                return None;
+            }
+            Some((q as i128).wrapping_neg())
+        } else {
+            i128::try_from(q).ok()
+        }
+    }
+
+    const ALL_ROUNDINGS: [Rounding; 5] = [
+        Rounding::Round,
+        Rounding::Floor,
+        Rounding::Ceiling,
+        Rounding::TowardsZero,
+        Rounding::AwayFromZero,
+    ];
+
+    struct SplitMix64(u64);
+    impl SplitMix64 {
+        fn next_u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+        fn next_u128(&mut self) -> u128 {
+            ((self.next_u64() as u128) << 64) | (self.next_u64() as u128)
+        }
+    }
+
+    #[test]
+    fn test_rounding_div_all_modes() {
+        let vals_u: &[u128] = &[
+            0,
+            1,
+            2,
+            3,
+            5,
+            10,
+            u64::MAX as u128 - 1,
+            u64::MAX as u128,
+            u64::MAX as u128 + 1,
+            (1u128 << 96) + 7,
+            (1u128 << 127) - 1,
+            1u128 << 127,
+            (1u128 << 127) + 1,
+            u128::MAX - 1,
+            u128::MAX,
+        ];
+        for &a in vals_u {
+            for &b in vals_u {
+                for r in ALL_ROUNDINGS {
+                    assert_eq!(
+                        a.rounding_div(b, r),
+                        a.do_rounding_div(b, r),
+                        "u128 rounding_div a={a:#x}, b={b:#x}, r={r:?}"
+                    );
+                }
+            }
+        }
+
+        let vals_i: &[i128] = &[
+            i128::MIN,
+            i128::MIN + 1,
+            i128::MIN / 2,
+            -(u64::MAX as i128) - 1,
+            -(u64::MAX as i128),
+            i64::MIN as i128,
+            -5,
+            -3,
+            -2,
+            -1,
+            0,
+            1,
+            2,
+            3,
+            5,
+            i64::MAX as i128,
+            u64::MAX as i128,
+            (u64::MAX as i128) + 1,
+            i128::MAX / 2,
+            i128::MAX - 1,
+            i128::MAX,
+        ];
+        for &a in vals_i {
+            for &b in vals_i {
+                for r in ALL_ROUNDINGS {
+                    assert_eq!(
+                        a.rounding_div(b, r),
+                        a.do_rounding_div(b, r),
+                        "i128 rounding_div a={a:#x}, b={b:#x}, r={r:?}"
+                    );
+                }
+            }
+        }
+
+        let mut rng = SplitMix64(0xfedc_ba98_7654_3210);
+        for i in 0..2_000 {
+            let dbits = (i % 128) as u32 + 1;
+            let dmask = if dbits == 128 {
+                u128::MAX
+            } else {
+                (1u128 << dbits) - 1
+            };
+            let b = (rng.next_u128() & dmask) | (1u128 << (dbits - 1));
+            let a = rng.next_u128();
+            for r in ALL_ROUNDINGS {
+                assert_eq!(a.rounding_div(b, r), a.do_rounding_div(b, r));
+                let ia = a as i128;
+                let ib = b as i128;
+                assert_eq!(ia.rounding_div(ib, r), ia.do_rounding_div(ib, r));
+            }
+        }
+    }
+
+    #[test]
+    fn test_calc_mul_div_all_rounding_modes_and_overflow() {
+        // Explicit u128 boundary & rounding-overflow cases (including reduce2_big c >= 2^127).
+        let u_cases: &[(u128, u128, u128)] = &[
+            (u128::MAX, u128::MAX, 0),
+            (u128::MAX, u128::MAX, u128::MAX),
+            (u128::MAX, u128::MAX - 1, u128::MAX),
+            (u128::MAX, u128::MAX, u128::MAX - 1),
+            (u128::MAX, 1u128 << 127, 1u128 << 127),
+            (u128::MAX, (1u128 << 127) + 1, 1u128 << 127),
+            (u128::MAX, (1u128 << 127) - 1, 1u128 << 127),
+            (u128::MAX, u64::MAX as u128, u64::MAX as u128),
+            (u128::MAX, u64::MAX as u128 + 1, u64::MAX as u128 + 2),
+            (u128::MAX, u128::MAX - 1, u128::MAX - 1),
+            ((1u128 << 127) + 3, (1u128 << 127) + 5, (1u128 << 127) + 7),
+            // Exact half-tie with 256-bit product: (2^127 + 1) * 2^126 / 2^127 => r = 2^126 = c / 2
+            ((1u128 << 127) + 1, 1u128 << 126, 1u128 << 127),
+            ((1u128 << 127) + 2, (1u128 << 127) + 1, (1u128 << 127) + 2),
+            ((1u128 << 127) + 3, (1u128 << 127) + 1, (1u128 << 127) + 2),
+        ];
+        for &(a, b, c) in u_cases {
+            for r in ALL_ROUNDINGS {
+                assert_eq!(
+                    a.calc_mul_div(b, c, r),
+                    ref_u128_calc_mul_div(a, b, c, r),
+                    "u128 calc_mul_div({a:#x}, {b:#x}, {c:#x}, {r:?})"
+                );
+            }
+        }
+
+        // Explicit i128 boundary & sign/overflow cases.
+        let i_cases: &[(i128, i128, i128)] = &[
+            (i128::MIN, -1, 0),
+            (i128::MIN, -1, 1),
+            (i128::MIN, -1, -1),
+            (i128::MIN, i128::MIN, i128::MIN),
+            (i128::MIN, i128::MIN, i128::MAX),
+            (i128::MIN, i128::MAX, i128::MIN),
+            (i128::MIN, i128::MAX, i128::MAX),
+            (i128::MAX, i128::MAX, i128::MAX),
+            (i128::MAX, i128::MAX, i128::MIN),
+            (i128::MAX, -i128::MAX, i128::MAX),
+            // Rounding from -i128::MAX to i128::MIN (valid) vs +i128::MAX to +2^127 (overflow)
+            (i128::MIN + 1, 3, 3),
+            (i128::MAX, 3, 3),
+            (i128::MIN, 3, 4),
+            (i128::MIN, -3, 4),
+            (i128::MAX, 2, 2),
+            (i128::MAX, 4, 4),
+            // Just under i128::MAX with non-zero remainder near half-tie
+            (i128::MAX, i128::MAX - 1, i128::MAX),
+            (-i128::MAX, i128::MAX - 1, i128::MAX),
+            (i128::MIN + 1, i128::MAX, i128::MAX - 1),
+            (i128::MIN, i128::MAX - 1, i128::MAX),
+            // Exact half-tie with 256-bit product for signed i128 (positive and negative)
+            ((1i128 << 126) + 1, 1i128 << 125, 1i128 << 126),
+            (-((1i128 << 126) + 1), 1i128 << 125, 1i128 << 126),
+            ((1i128 << 126) + 1, 1i128 << 125, -(1i128 << 126)),
+            (i128::MIN, i128::MIN + 1, i128::MIN),
+        ];
+        for &(a, b, c) in i_cases {
+            for r in ALL_ROUNDINGS {
+                assert_eq!(
+                    a.calc_mul_div(b, c, r),
+                    ref_i128_calc_mul_div(a, b, c, r),
+                    "i128 calc_mul_div({a}, {b}, {c}, {r:?})"
+                );
+            }
+        }
+
+        // Deterministic PRNG cross-check across all 5 rounding modes for u128 & i128.
+        let mut rng = SplitMix64(0xdead_beef_cafe_babe);
+        for _ in 0..2_000 {
+            let a = rng.next_u128();
+            let b = rng.next_u128();
+            let c = rng.next_u128() | 1;
+            for r in ALL_ROUNDINGS {
+                assert_eq!(a.calc_mul_div(b, c, r), ref_u128_calc_mul_div(a, b, c, r));
+                let ia = a as i128;
+                let ib = b as i128;
+                let ic = c as i128;
+                assert_eq!(
+                    ia.calc_mul_div(ib, ic, r),
+                    ref_i128_calc_mul_div(ia, ib, ic, r)
+                );
+            }
+        }
+    }
 }
