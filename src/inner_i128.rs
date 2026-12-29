@@ -1,5 +1,6 @@
 use div_pow10::bit128;
 
+use crate::div_u256;
 use crate::fpdec_inner::FpdecInner;
 use crate::Rounding;
 
@@ -78,42 +79,18 @@ impl FpdecInner for i128 {
             return r.rounding_div(c, rounding);
         }
 
-        // normal path
-
-        // (mhigh, mlow) = a * b
         let (mhigh, mlow) = mul2(self.unsigned_abs(), b.unsigned_abs());
+        let negative = (self ^ b ^ c) < 0;
+        let q = div_u256::rounded(mhigh, mlow, c.unsigned_abs(), negative, rounding)?;
 
-        // (last_dividend, q) = (mhigh, mlow) / abs(c)
-        let unsigned_c = c.unsigned_abs();
-        let (last_dividend, mut q) = reduce2(mhigh, mlow, unsigned_c)?;
-
-        // back to signed i128: last_dividend
-        let mut last_dividend = match i128::try_from(last_dividend) {
-            Ok(dividend) => dividend,
-            Err(_) => {
-                // one more division
-                q = q.checked_add(last_dividend / unsigned_c)?;
-                (last_dividend % unsigned_c) as i128
-            }
-        };
-        if (self ^ b) < 0 {
-            last_dividend = -last_dividend;
-        }
-
-        // back to signed i128: quotient
-        let q = if (self ^ b ^ c) < 0 {
+        if negative {
             if q > (i128::MAX as u128 + 1) {
                 return None;
             }
-            (q as i128).wrapping_neg()
+            Some((q as i128).wrapping_neg())
         } else {
-            i128::try_from(q).ok()?
-        };
-
-        // final division
-        let last_q = last_dividend.rounding_div(c, rounding)?;
-
-        q.checked_add(last_q)
+            i128::try_from(q).ok()
+        }
     }
 
     #[inline]
@@ -249,22 +226,8 @@ impl FpdecInner for u128 {
             return r.rounding_div(c, rounding);
         }
 
-        // normal path
-
-        // (mhigh, mlow) = a * b
         let (mhigh, mlow) = mul2(self, b);
-
-        // (last_dividend, q) = (mhigh, mlow) / c
-        let (last_dividend, q) = if c < (1_u128 << 127) {
-            reduce2(mhigh, mlow, c)?
-        } else {
-            reduce2_big(mhigh, mlow, c)?
-        };
-
-        // final division
-        let last_q = last_dividend.rounding_div(c, rounding)?;
-
-        q.checked_add(last_q)
+        div_u256::rounded(mhigh, mlow, c, false, rounding)
     }
 
     fn calc_mul_div_exp(self, b: Self, i: usize, rounding: Rounding) -> Option<Self> {
@@ -310,98 +273,6 @@ const fn mul2(a: u128, b: u128) -> (u128, u128) {
     let (mlow, carry2) = (alow * blow).overflowing_add(mid << 64);
     let mhigh = ahigh * bhigh + (mid >> 64) + ((carry1 as u128) << 64) + carry2 as u128;
     (mhigh, mlow)
-}
-
-// reduce: (mhigh, mlow) into (last_dividend, q) where last_dividend fits in 128-bit.
-//
-// calculate: (mhigh,mlow) / divisor = q .. last_dividend
-// where last_dividend not {<divisor} while {fits in 128-bit}.
-// So the caller should do the final division.
-fn reduce2(mhigh: u128, mlow: u128, divisor: u128) -> Option<(u128, u128)> {
-    // check overflow or c==0
-    if mhigh >= divisor {
-        return None;
-    }
-
-    // no need to reduce
-    if mhigh == 0 {
-        return Some((mlow, 0));
-    }
-
-    // consume @mhigh and reduce the dividend to @mlow
-    let mut dividend = mhigh;
-    let mut total_shft = 0;
-    let mut q = 0;
-    loop {
-        let zeros = dividend.leading_zeros();
-        debug_assert_ne!(zeros, 0); // because divisor < u128::MAX/2
-        if zeros + total_shft >= 128 {
-            break;
-        }
-        dividend = dividend << zeros | mlow << total_shft >> (128 - zeros);
-        q = q << zeros | dividend / divisor;
-
-        dividend %= divisor;
-        total_shft += zeros;
-    }
-
-    q <<= 128 - total_shft;
-    dividend = dividend << (128 - total_shft) | mlow << total_shft >> total_shft;
-
-    Some((dividend, q))
-}
-
-// Works for divisor >= u128::MAX/2
-// We can not use division in loop, but use substraction.
-#[cold]
-fn reduce2_big(mhigh: u128, mlow: u128, divisor: u128) -> Option<(u128, u128)> {
-    // check overflow or c==0
-    if mhigh >= divisor {
-        return None;
-    }
-
-    // no need to reduce
-    if mhigh == 0 {
-        return Some((mlow, 0));
-    }
-
-    // consume @mhigh and reduce the dividend to @mlow
-    let mut dividend = mhigh;
-    let mut total_shft = 0;
-    let mut q: u128 = 0;
-    loop {
-        let mut zeros = dividend.leading_zeros();
-        if zeros + total_shft >= 128 {
-            break;
-        }
-
-        // here 'zeros' may be 0
-        if zeros != 0 {
-            dividend = dividend << zeros | mlow << total_shft >> (128 - zeros);
-        }
-
-        // shift 1 more bit to make sure zeros>0, if need
-        if dividend < divisor {
-            dividend = dividend << 1 | mlow << (total_shft + zeros) >> 127;
-            zeros += 1;
-        }
-
-        // 'zeros' may be 128 because of the 1 more bit above,
-        // this may happen only at the first loop where 'q'=0.
-        q = q.unbounded_shl(zeros) + 1;
-
-        // using 'wrapping_sub' because of the 1 more bit above.
-        dividend = dividend.wrapping_sub(divisor);
-
-        total_shft += zeros;
-    }
-
-    if total_shft < 128 {
-        q <<= 128 - total_shft;
-        dividend = dividend << (128 - total_shft) | mlow << total_shft >> total_shft;
-    }
-
-    Some((dividend, q))
 }
 
 #[cfg(test)]
