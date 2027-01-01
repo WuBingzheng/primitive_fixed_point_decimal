@@ -18,7 +18,7 @@ use num_traits::{
 ///
 /// Normal users don't need to use this trait.
 pub trait FpdecInner:
-    PrimInt + ConstOne + ConstZero + AddAssign + SubAssign + WrappingAdd + Zero
+    PrimInt + ConstOne + ConstZero + AddAssign + SubAssign + WrappingAdd + Zero + 'static
 {
     const MAX: Self;
     const MIN: Self;
@@ -27,6 +27,7 @@ pub trait FpdecInner:
     const MAX_POWERS: Self;
     const DIGITS: u32;
     const NEG_MIN_STR: &'static str;
+    const POWERS: &'static [Self];
 
     /// Used by unsigned_abs() method.
     type Unsigned: FpdecInner + AsPrimitive<u8> + AsPrimitive<usize>;
@@ -36,7 +37,9 @@ pub trait FpdecInner:
     fn unsigned_abs(self) -> Self::Unsigned;
 
     /// Return 10 to the power of `i`.
-    fn get_exp(i: usize) -> Option<Self>;
+    fn get_exp(i: usize) -> Option<Self> {
+        Self::POWERS.get(i).copied()
+    }
 
     /// Used by as_wider() and from_wider(), which are invoked by calc_mul_div().
     type Wider: FpdecInner;
@@ -57,6 +60,10 @@ pub trait FpdecInner:
     /// expensive 128-bit division.
     fn calc_mul_div_exp(self, b: Self, i: usize, rounding: Rounding) -> Option<Self> {
         self.calc_mul_div(b, Self::get_exp(i)?, rounding)
+    }
+
+    fn calc_mul_div_exp_const<const EXP: i32>(self, b: Self, rounding: Rounding) -> Option<Self> {
+        self.calc_mul_div(b, Self::POWERS[EXP as usize], rounding)
     }
 
     /// Calculate `self / b / EXP[i]`.
@@ -117,6 +124,30 @@ pub trait FpdecInner:
             // self * rhs * diff_exp
             let exp = Self::get_exp(-diff_scale as usize)?;
             self.checked_mul(&rhs)?.checked_mul(&exp)
+        } else {
+            self.checked_mul(&rhs)
+        }
+    }
+
+    #[inline]
+    fn checked_mul_ext_const<const DIFF_SCALE: i32>(
+        self,
+        rhs: Self,
+        rounding: Rounding,
+    ) -> Option<Self> {
+        if DIFF_SCALE > 0 {
+            // self * rhs / diff_exp
+
+            // If diff_scale is in range [Self::DIGITS+1, Self::DIGITS*2], we
+            // could do division twice (with exp[DIGITS] and exp[diff_scale-DIGITS])
+            // to avoid returning `None` directly, but that's not enough.
+            // Because `MAX * MAX / exp[DIGITS]` still overflows. For
+            // simplicity's sake, we do not handle this case which is rare.
+            self.calc_mul_div_exp_const::<DIFF_SCALE>(rhs, rounding)
+        } else if DIFF_SCALE < 0 {
+            // self * rhs * diff_exp
+            self.checked_mul(&rhs)?
+                .checked_mul(&Self::POWERS[-DIFF_SCALE as usize])
         } else {
             self.checked_mul(&rhs)
         }
