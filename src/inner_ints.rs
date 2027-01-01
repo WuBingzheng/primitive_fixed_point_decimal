@@ -2,70 +2,177 @@ use crate::div256by128;
 use crate::fpdec_inner::FpdecInner;
 use crate::Rounding;
 
+macro_rules! common_consts {
+    () => {
+        const MAX: Self = Self::MAX;
+        const MIN: Self = Self::MIN;
+        const TEN: Self = 10;
+        const HUNDRED: Self = 100;
+        const MAX_POWERS: Self = Self::TEN.pow(Self::DIGITS);
+        const DIGITS: u32 = Self::MAX.ilog10();
+
+        const POWERS: &'static [Self] = &{
+            let mut exps = [1 as Self; Self::DIGITS as usize + 1];
+            let mut i = 1;
+            while i <= Self::DIGITS as usize {
+                exps[i] = exps[i - 1] * Self::TEN;
+                i += 1;
+            }
+            exps
+        };
+    };
+}
+
+macro_rules! signed_consts {
+    ($uns_typ:ty, $neg_min_str:expr) => {
+        common_consts!();
+
+        const NEG_MIN_STR: &'static str = $neg_min_str;
+
+        type Unsigned = $uns_typ;
+        fn unsigned_abs(self) -> Self::Unsigned {
+            self.unsigned_abs()
+        }
+    };
+}
+
+macro_rules! unsigned_consts {
+    () => {
+        common_consts!();
+
+        #[doc(hidden)]
+        const NEG_MIN_STR: &'static str = "unreachable";
+
+        type Unsigned = Self;
+        fn unsigned_abs(self) -> Self::Unsigned {
+            self
+        }
+    };
+}
+
+macro_rules! wider_type {
+    ($wider_typ:ty) => {
+        type Wider = $wider_typ;
+        fn as_wider(self) -> Self::Wider {
+            self as $wider_typ
+        }
+        fn from_wider(w: Self::Wider) -> Option<Self> {
+            Self::try_from(w).ok()
+        }
+    };
+}
+
+macro_rules! no_wider_type {
+    () => {
+        type Wider = Self; // useless
+        fn as_wider(self) -> Self::Wider {
+            unreachable!()
+        }
+        fn from_wider(_w: Self::Wider) -> Option<Self> {
+            unreachable!()
+        }
+    };
+}
+
+impl FpdecInner for i8 {
+    signed_consts!(u8, "128");
+    wider_type!(i16);
+}
+
+impl FpdecInner for u8 {
+    unsigned_consts!();
+    wider_type!(u16);
+}
+
+impl FpdecInner for i16 {
+    signed_consts!(u16, "32768");
+    wider_type!(i32);
+}
+
+impl FpdecInner for u16 {
+    unsigned_consts!();
+    wider_type!(u32);
+}
+
+impl FpdecInner for i32 {
+    signed_consts!(u32, "2147483648");
+    wider_type!(i64);
+}
+
+impl FpdecInner for u32 {
+    unsigned_consts!();
+    wider_type!(u64);
+}
+
+impl FpdecInner for i64 {
+    signed_consts!(u64, "9223372036854775808");
+    wider_type!(i128);
+
+    #[inline]
+    fn calc_mul_div_exp(self, b: Self, i: usize, rounding: Rounding) -> Option<Self> {
+        let exp = Self::get_exp(i)?;
+
+        let ua = self.unsigned_abs();
+        let ub = b.unsigned_abs();
+
+        let is_pos = self ^ b >= 0;
+
+        #[rustfmt::skip]
+        let extra = match rounding {
+            Rounding::TowardsZero => 0,
+            Rounding::AwayFromZero => exp - 1,
+            Rounding::Round => exp / 2, // exp is even
+            Rounding::Floor => if is_pos { 0 } else { exp - 1 },
+            Rounding::Ceiling => if is_pos { exp - 1 } else { 0 },
+        };
+
+        let uq = if ua.leading_zeros() + ub.leading_zeros() >= 64 + 2 {
+            // happy path, (self * b + extra) is not overflow 64-bit
+            let divident = ua * ub + extra as u64;
+            divident / exp as u64
+        } else {
+            // use 128-bit
+            let divident = ua as u128 * ub as u128 + extra as u128;
+            let q = divident / exp as u128;
+            if q > (i64::MAX as u128 + (!is_pos as u128)) {
+                return None;
+            }
+            q as u64
+        };
+
+        let iq = uq as i64;
+        Some(if is_pos { iq } else { iq.wrapping_neg() })
+    }
+}
+
+impl FpdecInner for u64 {
+    unsigned_consts!();
+    wider_type!(u128);
+
+    fn calc_mul_div_exp(self, b: Self, i: usize, rounding: Rounding) -> Option<Self> {
+        let exp = Self::get_exp(i)?;
+
+        let extra = match rounding {
+            Rounding::Floor | Rounding::TowardsZero => 0,
+            Rounding::Ceiling | Rounding::AwayFromZero => exp - 1,
+            Rounding::Round => exp / 2, // exp is even
+        };
+
+        if self.leading_zeros() + b.leading_zeros() >= 64 + 2 {
+            // happy path, (self * b + extra) is not overflow
+            let divident = self * b + extra;
+            Some(divident / exp)
+        } else {
+            let divident = self as u128 * b as u128 + extra as u128;
+            let q = divident / exp as u128;
+            u64::try_from(q).ok()
+        }
+    }
+}
+
 impl FpdecInner for i128 {
-    const MAX: Self = Self::MAX;
-    const MIN: Self = Self::MIN;
-    const TEN: Self = 10;
-    const HUNDRED: Self = 100;
-    const MAX_POWERS: Self = 10_i128.pow(Self::DIGITS);
-    const DIGITS: u32 = Self::MAX.ilog10();
-    const NEG_MIN_STR: &'static str = "170141183460469231731687303715884105728";
-
-    type Unsigned = u128;
-    fn unsigned_abs(self) -> Self::Unsigned {
-        self.unsigned_abs()
-    }
-
-    // Since we have our own calc_mul_div(), so we do not need these.
-    type Wider = i128;
-    fn as_wider(self) -> Self::Wider {
-        unreachable!()
-    }
-    fn from_wider(_: Self::Wider) -> Option<Self> {
-        unreachable!()
-    }
-
-    const POWERS: &'static [Self] = &[
-        1,
-        10_i128.pow(1),
-        10_i128.pow(2),
-        10_i128.pow(3),
-        10_i128.pow(4),
-        10_i128.pow(5),
-        10_i128.pow(6),
-        10_i128.pow(7),
-        10_i128.pow(8),
-        10_i128.pow(9),
-        10_i128.pow(10),
-        10_i128.pow(11),
-        10_i128.pow(12),
-        10_i128.pow(13),
-        10_i128.pow(14),
-        10_i128.pow(15),
-        10_i128.pow(16),
-        10_i128.pow(17),
-        10_i128.pow(18),
-        10_i128.pow(19),
-        10_i128.pow(20),
-        10_i128.pow(21),
-        10_i128.pow(22),
-        10_i128.pow(23),
-        10_i128.pow(24),
-        10_i128.pow(25),
-        10_i128.pow(26),
-        10_i128.pow(27),
-        10_i128.pow(28),
-        10_i128.pow(29),
-        10_i128.pow(30),
-        10_i128.pow(31),
-        10_i128.pow(32),
-        10_i128.pow(33),
-        10_i128.pow(34),
-        10_i128.pow(35),
-        10_i128.pow(36),
-        10_i128.pow(37),
-        10_i128.pow(38),
-    ];
+    signed_consts!(u128, "170141183460469231731687303715884105728");
+    no_wider_type!();
 
     fn calc_mul_div(self, b: Self, c: Self, rounding: Rounding) -> Option<Self> {
         // happy path, no overflow
@@ -73,9 +180,9 @@ impl FpdecInner for i128 {
             return r.rounding_div(c, rounding);
         }
 
-        let (mhigh, mlow) = mul2(self.unsigned_abs(), b.unsigned_abs());
+        let (mhigh, mlow) = bit128_mul2(self.unsigned_abs(), b.unsigned_abs());
         let negative = (self ^ b ^ c) < 0;
-        let q = rounded_div(mhigh, mlow, c.unsigned_abs(), negative, rounding)?;
+        let q = bit128_rounded_div(mhigh, mlow, c.unsigned_abs(), negative, rounding)?;
 
         if negative {
             if q > (i128::MAX as u128 + 1) {
@@ -111,7 +218,7 @@ impl FpdecInner for i128 {
             divident / exp as u128
         } else {
             // use double-128-bit
-            let (high0, low0) = mul2(ua, ub);
+            let (high0, low0) = bit128_mul2(ua, ub);
             let (low1, carry) = low0.overflowing_add(extra);
             let high1 = high0 + carry as u128;
 
@@ -143,71 +250,8 @@ impl FpdecInner for i128 {
 }
 
 impl FpdecInner for u128 {
-    const MAX: Self = Self::MAX;
-    const MIN: Self = Self::MIN;
-    const TEN: Self = 10;
-    const HUNDRED: Self = 100;
-    const MAX_POWERS: Self = 10_u128.pow(Self::DIGITS);
-    const DIGITS: u32 = Self::MAX.ilog10();
-
-    #[doc(hidden)]
-    const NEG_MIN_STR: &'static str = "unreachable";
-
-    type Unsigned = Self;
-    fn unsigned_abs(self) -> Self::Unsigned {
-        self
-    }
-
-    // Since we have our own calc_mul_div(), so we do not need these.
-    type Wider = i128;
-    fn as_wider(self) -> Self::Wider {
-        unreachable!()
-    }
-    fn from_wider(_: Self::Wider) -> Option<Self> {
-        unreachable!()
-    }
-
-    const POWERS: &'static [Self] = &[
-        1,
-        10_u128.pow(1),
-        10_u128.pow(2),
-        10_u128.pow(3),
-        10_u128.pow(4),
-        10_u128.pow(5),
-        10_u128.pow(6),
-        10_u128.pow(7),
-        10_u128.pow(8),
-        10_u128.pow(9),
-        10_u128.pow(10),
-        10_u128.pow(11),
-        10_u128.pow(12),
-        10_u128.pow(13),
-        10_u128.pow(14),
-        10_u128.pow(15),
-        10_u128.pow(16),
-        10_u128.pow(17),
-        10_u128.pow(18),
-        10_u128.pow(19),
-        10_u128.pow(20),
-        10_u128.pow(21),
-        10_u128.pow(22),
-        10_u128.pow(23),
-        10_u128.pow(24),
-        10_u128.pow(25),
-        10_u128.pow(26),
-        10_u128.pow(27),
-        10_u128.pow(28),
-        10_u128.pow(29),
-        10_u128.pow(30),
-        10_u128.pow(31),
-        10_u128.pow(32),
-        10_u128.pow(33),
-        10_u128.pow(34),
-        10_u128.pow(35),
-        10_u128.pow(36),
-        10_u128.pow(37),
-        10_u128.pow(38),
-    ];
+    unsigned_consts!();
+    no_wider_type!();
 
     fn calc_mul_div(self, b: Self, c: Self, rounding: Rounding) -> Option<Self> {
         // happy path, no overflow
@@ -215,8 +259,8 @@ impl FpdecInner for u128 {
             return r.rounding_div(c, rounding);
         }
 
-        let (mhigh, mlow) = mul2(self, b);
-        rounded_div(mhigh, mlow, c, false, rounding)
+        let (mhigh, mlow) = bit128_mul2(self, b);
+        bit128_rounded_div(mhigh, mlow, c, false, rounding)
     }
 
     fn calc_mul_div_exp(self, b: Self, i: usize, rounding: Rounding) -> Option<Self> {
@@ -234,7 +278,7 @@ impl FpdecInner for u128 {
             Some(divident / exp)
         } else {
             // use double-128-bit
-            let (high0, low0) = mul2(self, b);
+            let (high0, low0) = bit128_mul2(self, b);
             let (low1, carry) = low0.overflowing_add(extra);
             let high1 = high0 + carry as u128;
 
@@ -254,7 +298,13 @@ impl FpdecInner for u128 {
 }
 
 // Round (hi, lo) / d before the caller applies the sign.
-fn rounded_div(hi: u128, lo: u128, d: u128, negative: bool, rounding: Rounding) -> Option<u128> {
+fn bit128_rounded_div(
+    hi: u128,
+    lo: u128,
+    d: u128,
+    negative: bool,
+    rounding: Rounding,
+) -> Option<u128> {
     let (q, r) = div256by128::div_rem(hi, lo, d)?;
     if r == 0 {
         return Some(q);
@@ -270,7 +320,7 @@ fn rounded_div(hi: u128, lo: u128, d: u128, negative: bool, rounding: Rounding) 
 }
 
 // calculate: a * b = (mhigh,mlow)
-const fn mul2(a: u128, b: u128) -> (u128, u128) {
+const fn bit128_mul2(a: u128, b: u128) -> (u128, u128) {
     let (ahigh, alow) = (a >> 64, a & u64::MAX as u128);
     let (bhigh, blow) = (b >> 64, b & u64::MAX as u128);
 
@@ -284,6 +334,111 @@ const fn mul2(a: u128, b: u128) -> (u128, u128) {
 mod tests {
     use super::*;
 
+    fn do_test_calc_mul_div(a: u64, b: u64, exp: u64, iexp: usize) {
+        let q1 = a.calc_mul_div(b, exp, Rounding::Floor);
+        let q2 = a.calc_mul_div_exp(b, iexp, Rounding::Floor);
+        assert_eq!(q1, q2);
+        let q1 = a.calc_mul_div(b, exp, Rounding::Ceiling);
+        let q2 = a.calc_mul_div_exp(b, iexp, Rounding::Ceiling);
+        assert_eq!(q1, q2);
+        let q1 = a.calc_mul_div(b, exp, Rounding::Round);
+        let q2 = a.calc_mul_div_exp(b, iexp, Rounding::Round);
+        assert_eq!(q1, q2);
+    }
+
+    fn do_test_calc_mul_div_signed(a: i64, b: i64, exp: i64, iexp: usize) {
+        // +-
+        let q1 = a.calc_mul_div(b, exp, Rounding::Floor);
+        let q2 = a.calc_mul_div_exp(b, iexp, Rounding::Floor);
+        assert_eq!(q1, q2);
+        let q1 = a.calc_mul_div(b, exp, Rounding::Ceiling);
+        let q2 = a.calc_mul_div_exp(b, iexp, Rounding::Ceiling);
+        assert_eq!(q1, q2);
+        let q1 = a.calc_mul_div(b, exp, Rounding::Round);
+        let q2 = a.calc_mul_div_exp(b, iexp, Rounding::Round);
+        assert_eq!(q1, q2);
+
+        // --
+        let a = -a;
+        let q1 = a.calc_mul_div(b, exp, Rounding::Floor);
+        let q2 = a.calc_mul_div_exp(b, iexp, Rounding::Floor);
+        assert_eq!(q1, q2);
+        let q1 = a.calc_mul_div(b, exp, Rounding::Ceiling);
+        let q2 = a.calc_mul_div_exp(b, iexp, Rounding::Ceiling);
+        assert_eq!(q1, q2);
+        let q1 = a.calc_mul_div(b, exp, Rounding::Round);
+        let q2 = a.calc_mul_div_exp(b, iexp, Rounding::Round);
+        assert_eq!(q1, q2);
+
+        // ++
+        let b = b.wrapping_neg();
+        let q1 = a.calc_mul_div(b, exp, Rounding::Floor);
+        let q2 = a.calc_mul_div_exp(b, iexp, Rounding::Floor);
+        assert_eq!(q1, q2);
+        let q1 = a.calc_mul_div(b, exp, Rounding::Ceiling);
+        let q2 = a.calc_mul_div_exp(b, iexp, Rounding::Ceiling);
+        assert_eq!(q1, q2);
+        let q1 = a.calc_mul_div(b, exp, Rounding::Round);
+        let q2 = a.calc_mul_div_exp(b, iexp, Rounding::Round);
+        assert_eq!(q1, q2);
+    }
+
+    #[test]
+    fn test_calc_mul_div() {
+        for iexp in 1..20 {
+            let exp = 10_u64.pow(iexp);
+
+            for i in 0..iexp {
+                let a = exp - i as u64;
+
+                // enlarge this range for more test
+                for j in 0..1000 {
+                    let b = u64::MAX - j * 113;
+                    do_test_calc_mul_div(a, b, exp, iexp as usize);
+                }
+                for j in 0..1000 {
+                    let b = u64::MAX - j * 11113;
+                    do_test_calc_mul_div(a, b, exp, iexp as usize);
+                }
+
+                // small values
+                for j in 0..1000 {
+                    let b = u32::MAX as u64 - j * 113;
+                    do_test_calc_mul_div(a, b, exp, iexp as usize);
+                }
+            }
+        }
+
+        for iexp in 1..19 {
+            let exp = 10_i64.pow(iexp);
+
+            for i in 0..iexp {
+                let a = exp - i as i64;
+
+                // enlarge this range for more test
+                for j in 0..1000 {
+                    let b = i64::MIN + j * 113;
+                    do_test_calc_mul_div_signed(a, b, exp, iexp as usize);
+                }
+                for j in 0..1000 {
+                    let b = i64::MIN + j * 111113;
+                    do_test_calc_mul_div_signed(a, b, exp, iexp as usize);
+                }
+
+                // small values
+                for j in 0..1000 {
+                    let b = i32::MIN as i64 + j * 113;
+                    do_test_calc_mul_div_signed(a, b, exp, iexp as usize);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests_128 {
+    use super::*;
+
     fn check_calc_mul_div(a: i128, b: i128, c: i128) {
         // calc
         let Some(q) = a.calc_mul_div(b, c, Rounding::TowardsZero) else {
@@ -294,8 +449,8 @@ mod tests {
             assert_eq!(q >= 0, (a ^ b ^ c) >= 0);
         }
 
-        let (x1, x2) = mul2(a.unsigned_abs(), b.unsigned_abs());
-        let (y1, y2) = mul2(c.unsigned_abs(), q.unsigned_abs());
+        let (x1, x2) = bit128_mul2(a.unsigned_abs(), b.unsigned_abs());
+        let (y1, y2) = bit128_mul2(c.unsigned_abs(), q.unsigned_abs());
 
         let remain = if x1 == y1 {
             assert!(x2 >= y2);
@@ -326,7 +481,7 @@ mod tests {
     fn test_rounded_div_overflow() {
         for d in [3, 1 << 64, (1 << 96) + 1, 1 << 127, u128::MAX] {
             assert_eq!(
-                rounded_div(d - 1, u128::MAX, d, false, Rounding::Ceiling),
+                bit128_rounded_div(d - 1, u128::MAX, d, false, Rounding::Ceiling),
                 None
             );
         }
@@ -400,8 +555,8 @@ mod tests {
             return;
         };
 
-        let (x1, x2) = mul2(a, b);
-        let (y1, y2) = mul2(c, q);
+        let (x1, x2) = bit128_mul2(a, b);
+        let (y1, y2) = bit128_mul2(c, q);
 
         let remain = if x1 == y1 {
             assert!(x2 >= y2);
