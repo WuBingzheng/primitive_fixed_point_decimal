@@ -112,10 +112,10 @@ pub enum Rounding {
 #[macro_export]
 macro_rules! fpdec {
     ($n:expr) => {
-        primitive_fixed_point_decimal::ConstScaleFpdec::try_from($n).unwrap()
+        $crate::ConstScaleFpdec::try_from($n).unwrap()
     };
     ($n:expr, $scale:expr) => {
-        primitive_fixed_point_decimal::OobScaleFpdec::try_from(($n, $scale)).unwrap()
+        $crate::OobScaleFpdec::try_from(($n, $scale)).unwrap()
     };
 }
 

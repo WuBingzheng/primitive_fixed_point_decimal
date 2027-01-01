@@ -764,7 +764,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate as primitive_fixed_point_decimal;
     use crate::fpdec;
 
     #[test]
