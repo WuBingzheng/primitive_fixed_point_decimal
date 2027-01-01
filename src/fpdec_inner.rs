@@ -62,10 +62,6 @@ pub trait FpdecInner:
         self.calc_mul_div(b, Self::get_exp(i)?, rounding)
     }
 
-    fn calc_mul_div_exp_const<const EXP: i32>(self, b: Self, rounding: Rounding) -> Option<Self> {
-        self.calc_mul_div(b, Self::POWERS[EXP as usize], rounding)
-    }
-
     /// Calculate `self / b / EXP[i]`.
     fn calc_div_div_exp(self, b: Self, i: usize, rounding: Rounding) -> Option<Self> {
         let exp = Self::get_exp(i)?;
@@ -124,30 +120,6 @@ pub trait FpdecInner:
             // self * rhs * diff_exp
             let exp = Self::get_exp(-diff_scale as usize)?;
             self.checked_mul(&rhs)?.checked_mul(&exp)
-        } else {
-            self.checked_mul(&rhs)
-        }
-    }
-
-    #[inline]
-    fn checked_mul_ext_const<const DIFF_SCALE: i32>(
-        self,
-        rhs: Self,
-        rounding: Rounding,
-    ) -> Option<Self> {
-        if DIFF_SCALE > 0 {
-            // self * rhs / diff_exp
-
-            // If diff_scale is in range [Self::DIGITS+1, Self::DIGITS*2], we
-            // could do division twice (with exp[DIGITS] and exp[diff_scale-DIGITS])
-            // to avoid returning `None` directly, but that's not enough.
-            // Because `MAX * MAX / exp[DIGITS]` still overflows. For
-            // simplicity's sake, we do not handle this case which is rare.
-            self.calc_mul_div_exp_const::<DIFF_SCALE>(rhs, rounding)
-        } else if DIFF_SCALE < 0 {
-            // self * rhs * diff_exp
-            self.checked_mul(&rhs)?
-                .checked_mul(&Self::POWERS[-DIFF_SCALE as usize])
         } else {
             self.checked_mul(&rhs)
         }
