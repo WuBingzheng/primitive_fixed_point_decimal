@@ -107,15 +107,10 @@ impl FpdecInner for i128 {
             Rounding::Ceiling => if is_pos { exp - 1 } else { 0 },
         } as u128;
 
-        let uq = if ua.leading_zeros() + ub.leading_zeros() >= 128 + 3 {
+        let uq = if ua.leading_zeros() + ub.leading_zeros() >= 128 + 2 {
             // happy path, (self * b + extra) is not overflow 128-bit
             let divident = ua * ub + extra;
-
-            // SAFETY:
-            //   i != 0, checked in checked_mul_ext() outside
-            //   i <= 38, checked by get_exp() before
-            //   divident < 2^127, checked by leading_zeros() before
-            unsafe { bit128::unchecked_div_single_r1b(divident, i as u32) }
+            divident / exp as u128
         } else {
             // use double-128-bit
             let (q, _) = bit128::mul_div(ua, ub, extra, i as u32)?;
@@ -231,15 +226,10 @@ impl FpdecInner for u128 {
             Rounding::Round => exp / 2, // exp is even
         };
 
-        if self.leading_zeros() + b.leading_zeros() >= 128 + 3 {
+        if self.leading_zeros() + b.leading_zeros() >= 128 + 1 {
             // happy path, (self * b + extra) is not overflow
             let divident = self * b + extra;
-
-            // SAFETY:
-            //   i != 0, checked in checked_mul_ext() outside
-            //   i <= 38, checked by get_exp() before
-            //   divident < 2^127, checked by leading_zeros() before
-            unsafe { Some(bit128::unchecked_div_single_r1b(divident, i as u32)) }
+            Some(divident / exp)
         } else {
             bit128::mul_div(self, b, extra as u128, i as u32).map(|(q, _r)| q)
         }

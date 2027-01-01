@@ -37,6 +37,7 @@ pub trait FpdecInner:
     fn unsigned_abs(self) -> Self::Unsigned;
 
     /// Return 10 to the power of `i`.
+    #[inline]
     fn get_exp(i: usize) -> Option<Self> {
         Self::POWERS.get(i).copied()
     }

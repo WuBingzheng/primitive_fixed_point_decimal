@@ -84,6 +84,7 @@ where
     /// assert_eq!(fee, fpdec!(0.13, 2));
     /// ```
     #[must_use]
+    #[inline]
     pub fn checked_mul_ext<J>(
         self,
         rhs: OobScaleFpdec<J>,

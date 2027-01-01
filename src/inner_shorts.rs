@@ -1,5 +1,3 @@
-use div_pow10::bit64;
-
 use crate::fpdec_inner::FpdecInner;
 use crate::Rounding;
 
@@ -95,21 +93,15 @@ impl FpdecInner for i64 {
         let uq = if ua.leading_zeros() + ub.leading_zeros() >= 64 + 2 {
             // happy path, (self * b + extra) is not overflow 64-bit
             let divident = ua * ub + extra as u64;
-
-            // SAFETY:
-            //   i != 0, checked in checked_mul_ext() outside
-            //   i <= 19, checked by get_exp() before
-            unsafe { bit64::unchecked_div_single(divident, i as u32) }
+            divident / exp as u64
         } else {
             // use 128-bit
             let divident = ua as u128 * ub as u128 + extra as u128;
-            let (q, _) = bit64::div_double(divident, i as u32)?;
-
-            // check overflow
-            if q > (i64::MAX as u64 + (!is_pos as u64)) {
+            let q = divident / exp as u128;
+            if q > (i64::MAX as u128 + (!is_pos as u128)) {
                 return None;
             }
-            q
+            q as u64
         };
 
         let iq = uq as i64;
@@ -144,14 +136,11 @@ impl FpdecInner for u64 {
         if self.leading_zeros() + b.leading_zeros() >= 64 + 2 {
             // happy path, (self * b + extra) is not overflow
             let divident = self * b + extra;
-
-            // SAFETY:
-            //   i != 0, checked in checked_mul_ext() outside
-            //   i <= 19, checked by get_exp() before
-            unsafe { Some(bit64::unchecked_div_single(divident, i as u32)) }
+            Some(divident / exp)
         } else {
             let divident = self as u128 * b as u128 + extra as u128;
-            bit64::div_double(divident, i as u32).map(|(q, _r)| q)
+            let q = divident / exp as u128;
+            u64::try_from(q).ok()
         }
     }
 }
