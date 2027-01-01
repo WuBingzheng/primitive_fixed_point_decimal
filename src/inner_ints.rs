@@ -111,35 +111,11 @@ impl FpdecInner for i64 {
     #[inline]
     fn calc_mul_div_exp(self, b: Self, i: usize, rounding: Rounding) -> Option<Self> {
         let exp = Self::get_exp(i)?;
-
         let ua = self.unsigned_abs();
         let ub = b.unsigned_abs();
-
         let is_pos = self ^ b >= 0;
-
-        #[rustfmt::skip]
-        let extra = match rounding {
-            Rounding::TowardsZero => 0,
-            Rounding::AwayFromZero => exp - 1,
-            Rounding::Round => exp / 2, // exp is even
-            Rounding::Floor => if is_pos { 0 } else { exp - 1 },
-            Rounding::Ceiling => if is_pos { exp - 1 } else { 0 },
-        };
-
-        let uq = if ua.leading_zeros() + ub.leading_zeros() >= 64 + 2 {
-            // happy path, (self * b + extra) is not overflow 64-bit
-            let divident = ua * ub + extra as u64;
-            divident / exp as u64
-        } else {
-            // use 128-bit
-            let divident = ua as u128 * ub as u128 + extra as u128;
-            let q = divident / exp as u128;
-            if q > (i64::MAX as u128 + (!is_pos as u128)) {
-                return None;
-            }
-            q as u64
-        };
-
+        let max_q = i64::MAX as u64 + (!is_pos as u64);
+        let uq = calc_mul_div_exp_u64(ua, ub, exp as u64, rounding, is_pos, max_q)?;
         let iq = uq as i64;
         Some(if is_pos { iq } else { iq.wrapping_neg() })
     }
@@ -149,23 +125,43 @@ impl FpdecInner for u64 {
     unsigned_consts!();
     wider_type!(u128);
 
+    #[inline]
     fn calc_mul_div_exp(self, b: Self, i: usize, rounding: Rounding) -> Option<Self> {
         let exp = Self::get_exp(i)?;
+        calc_mul_div_exp_u64(self, b, exp, rounding, true, u64::MAX)
+    }
+}
 
-        let extra = match rounding {
-            Rounding::Floor | Rounding::TowardsZero => 0,
-            Rounding::Ceiling | Rounding::AwayFromZero => exp - 1,
-            Rounding::Round => exp / 2, // exp is even
-        };
+// Calculate `a * b / exp` with rounding for unsigned 64-bit types.
+#[inline]
+fn calc_mul_div_exp_u64(
+    a: u64,
+    b: u64,
+    exp: u64,
+    rounding: Rounding,
+    is_pos: bool,
+    max_q: u64,
+) -> Option<u64> {
+    #[rustfmt::skip]
+    let extra = match rounding {
+        Rounding::TowardsZero => 0,
+        Rounding::AwayFromZero => exp - 1,
+        Rounding::Round => exp / 2, // exp is even
+        Rounding::Floor => if is_pos { 0 } else { exp - 1 },
+        Rounding::Ceiling => if is_pos { exp - 1 } else { 0 },
+    };
 
-        if self.leading_zeros() + b.leading_zeros() >= 64 + 2 {
-            // happy path, (self * b + extra) is not overflow
-            let divident = self * b + extra;
-            Some(divident / exp)
+    if a.leading_zeros() + b.leading_zeros() >= 64 + 2 {
+        // happy path, (a * b + extra) is not overflow 64-bit
+        Some((a * b + extra) / exp)
+    } else {
+        // use 128-bit
+        let divident = a as u128 * b as u128 + extra as u128;
+        let q = divident / exp as u128;
+        if q > max_q as u128 {
+            None
         } else {
-            let divident = self as u128 * b as u128 + extra as u128;
-            let q = divident / exp as u128;
-            u64::try_from(q).ok()
+            Some(q as u64)
         }
     }
 }
@@ -197,40 +193,11 @@ impl FpdecInner for i128 {
     #[inline]
     fn calc_mul_div_exp(self, b: Self, i: usize, rounding: Rounding) -> Option<Self> {
         let exp = Self::get_exp(i)?;
-
         let ua = self.unsigned_abs();
         let ub = b.unsigned_abs();
-
         let is_pos = self ^ b >= 0;
-
-        #[rustfmt::skip]
-        let extra = match rounding {
-            Rounding::TowardsZero => 0,
-            Rounding::AwayFromZero => exp - 1,
-            Rounding::Round => exp / 2, // exp is even
-            Rounding::Floor => if is_pos { 0 } else { exp - 1 },
-            Rounding::Ceiling => if is_pos { exp - 1 } else { 0 },
-        } as u128;
-
-        let uq = if ua.leading_zeros() + ub.leading_zeros() >= 128 + 2 {
-            // happy path, (self * b + extra) is not overflow 128-bit
-            let divident = ua * ub + extra;
-            divident / exp as u128
-        } else {
-            // use double-128-bit
-            let (high0, low0) = bit128_mul2(ua, ub);
-            let (low1, carry) = low0.overflowing_add(extra);
-            let high1 = high0 + carry as u128;
-
-            let (q, _) = div256by128::div_rem_by_pow10(high1, low1, i as u32)?;
-
-            // check overflow
-            if q > (i128::MAX as u128 + (!is_pos as u128)) {
-                return None;
-            }
-            q
-        };
-
+        let max_q = i128::MAX as u128 + (!is_pos as u128);
+        let uq = calc_mul_div_exp_u128(ua, ub, exp as u128, i, rounding, is_pos, max_q)?;
         let iq = uq as i128;
         Some(if is_pos { iq } else { iq.wrapping_neg() })
     }
@@ -265,25 +232,7 @@ impl FpdecInner for u128 {
 
     fn calc_mul_div_exp(self, b: Self, i: usize, rounding: Rounding) -> Option<Self> {
         let exp = Self::get_exp(i)?;
-
-        let extra = match rounding {
-            Rounding::Floor | Rounding::TowardsZero => 0,
-            Rounding::Ceiling | Rounding::AwayFromZero => exp - 1,
-            Rounding::Round => exp / 2, // exp is even
-        };
-
-        if self.leading_zeros() + b.leading_zeros() >= 128 + 1 {
-            // happy path, (self * b + extra) is not overflow
-            let divident = self * b + extra;
-            Some(divident / exp)
-        } else {
-            // use double-128-bit
-            let (high0, low0) = bit128_mul2(self, b);
-            let (low1, carry) = low0.overflowing_add(extra);
-            let high1 = high0 + carry as u128;
-
-            div256by128::div_rem_by_pow10(high1, low1, i as u32).map(|(q, _r)| q)
-        }
+        calc_mul_div_exp_u128(self, b, exp, i, rounding, true, u128::MAX)
     }
 
     fn rounding_div(self, b: Self, rounding: Rounding) -> Option<Self> {
@@ -294,6 +243,44 @@ impl FpdecInner for u128 {
             }
         }
         self.do_rounding_div(b, rounding)
+    }
+}
+
+// Calculate `a * b / exp` with rounding for 128-bit types.
+#[inline]
+fn calc_mul_div_exp_u128(
+    a: u128,
+    b: u128,
+    exp: u128,
+    i: usize,
+    rounding: Rounding,
+    is_pos: bool,
+    max_q: u128,
+) -> Option<u128> {
+    #[rustfmt::skip]
+    let extra = match rounding {
+        Rounding::TowardsZero => 0,
+        Rounding::AwayFromZero => exp - 1,
+        Rounding::Round => exp / 2, // exp is even
+        Rounding::Floor => if is_pos { 0 } else { exp - 1 },
+        Rounding::Ceiling => if is_pos { exp - 1 } else { 0 },
+    };
+
+    if a.leading_zeros() + b.leading_zeros() >= 128 + 2 {
+        // happy path, (a * b + extra) is not overflow 128-bit
+        Some((a * b + extra) / exp)
+    } else {
+        // use 256-bit
+        let (high0, low0) = bit128_mul2(a, b);
+        let (low1, carry) = low0.overflowing_add(extra);
+        let high1 = high0 + carry as u128;
+
+        let (q, _) = div256by128::div_rem_by_pow10(high1, low1, i as u32)?;
+        if q > max_q {
+            None
+        } else {
+            Some(q)
+        }
     }
 }
 
