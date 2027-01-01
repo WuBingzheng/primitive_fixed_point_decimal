@@ -9,8 +9,6 @@ integers in base-10. So there is no round-off error like 0.1 + 0.2 != 0.3.
 Therefore, it is especially suitable for financial use cases, along with
 many others.
 
-See the [Comparison](#comparison) section for details.
-
 
 # Features
 
@@ -223,63 +221,101 @@ You can also use these two types in combination.
 use `OobScaleFpdec` as Balance and `ConstScaleFpdec` as FeeRate.
 
 
-# Comparison
+# Performance Tips
 
-There are kinds of ways to represent fractions. This crate is fixed-point
-and decimal. So here we compare it with floating-point and binary.
+`+` and `-` in this crate only operate on operands with the same scale, so they
+are very simple and fast. `*` and `/`, however, involve scale rescaling, and
+different usage patterns can lead to different performance.
+Taking `*` as an example, here are some tips.
 
-Floating-point vs Fixed-point. For floating-point, the scale is stored in
-each instance and changes with calculations (hence the name "float").
-As the scale changes, the range of representable values also changes.
-While this allows for a larger range, it can loss fraction precision and
-[lead to round-off errors](https://en.wikipedia.org/wiki/Floating-point_arithmetic#Addition_and_subtraction).
-In contrast, fixed-point ensures the fraction precision.
-Additionally, the instances in fixed-point only needs to store the
-significant digits, but no scale, resulting in higher memory utilization.
-For example, the 128 bits of the `ConstScaleFpdec<i128, _>` type in this
-crate are fully used to represent significant digits; by contrast, the
-`Decimal` type from `rust_decimal` also occupies 128 bits, but only has
-96 bits significant digits.
+Note: Actual performance depends on many factors, so always use actual benchmarks
+as the final reference.
 
-Binary vs Decimal. Binary for machines, decimal for humans. Binary works
-well inside computer, but can not represent decimal fractions accurately.
-This leads to some odd issues of precisio when interacting with humans.
+Note: This crate is already fast by default. You only need to consider these tips
+when optimizing for nanosecond-level performance.
 
-Here are some instances for each kinds:
 
-- Floating-point Binary: primitive `f32`
-- Floating-point Decimal: crate `rust_decimal`, `bigdecimal`, `fastnum`
-- Fixed-point Binary: crate `fixed`
-- Fixed-point Decimal: THIS crate `primitive_fixed_point_decimal` !!!
+## Tip-1. Avoid 128-bit types
 
-For example, in financial scenarios, it is essential to ensure the fraction
-precision and accurate representation. So the fixed-point decimal is the
-best choice.
+128-bit integer multiplication and division are slow. In decimal multiplication, the
+intermediate product of the two mantissas may also require 256 bits, making it
+even slower.
 
-However, even in finance, floating-point are more adopted than fixed-point.
-I think there are three reasons. 1. In most cases, the required representable
-range is small enough to avoid floating-point round-off errors. Here, they
-works as fixed-point actually; 2. In most cases, high performance and memory
-utilization are not critical; 3. Floating-point is more convenient to use,
-you do not need to concern for the precision of each type.
+In most cases, 128-bit integers are unnecessary. For example, for prices, a `u32`
+with about 9–10 significant digits is sufficient for most scenarios. For assets,
+an `i64` with 19 significant digits is enough. For fee rates, interest rates, etc.,
+even `u16` may be sufficient.
 
-Additionally, some projects use neither floating-point nor fixed-point decimal
-crates, but only raw underlying integers and manual scale management. E.g.,
-the BTC project uses integers for 1e-8 BTC units. Add and subtract via
-integer ops directly; while calculate fees by multiplying rate then dividing
-by scale manually.
+Using shorter types not only avoids the slow 128-bit arithmetic, but also reduces
+memory usage and can improve CPU cache hit rates.
 
-Two extremes here:
+The downside of using shorter types is that you need to configure decimal precision
+more carefully. For example, in stock trading, `Price` can have a fixed scale of 2,
+i.e. `ConstScaleFpdec<u32, 2>`. In cryptocurrency spot trading, prices vary widely
+between markets, so different markets need different decimal precisions; use
+`OobScaleFpdec<u32>`. Because price fluctuations can be large, you may also need to
+reserve one or two extra digits of precision.
 
-- Floating-point decimal: simple and convenient, you do not need to concern
-for the precisions for each type. It's like dynamic scripting languages.
-- Raw underlying integer: straightforward but verbose, you have to manually
-manage the scale. It's like assembly languages.
+With 128-bit integers, such fine-grained configuration is unnecessary: for example,
+`ConstScaleFpdec<i128, 19>` covers almost all scenarios.
 
-Fixed-point decimal, however, falls between these two extremes. It encapsulates
-underlying integers, manages the scale automatically, and offers safety and
-convenience without introducing any performance overhead. It's like statically
-typed languages.
+
+## Tip-2. Set the scale difference appropriately
+
+Multiplication computes:
+
+```text
+mantissa_result = mantissa_left * mantissa_right / 10.pow(diff_scale)
+```
+
+where:
+
+```text
+diff_scale = scale_left + scale_right - scale_result
+```
+
+If `diff_scale > 0`, the last step requires the slower division; if `diff_scale < 0`,
+it uses multiplication; if `diff_scale == 0`, the last step can be skipped entirely.
+
+So, when the application allows, prefer `diff_scale = 0` to avoid scale rescaling.
+
+For example, in stock trading:
+
+```text
+type Price = ConstScaleFpdec<u32, 2>;
+type Stock = ConstScaleFpdec<i64, 2>;
+type Money = ConstScaleFpdec<i64, 4>;
+
+let money: Money = stock.checked_mul(price).unwrap();
+```
+
+Here, since `diff_scale = 2 + 2 - 4 = 0`, no scale rescaling is needed.
+
+
+## Tip-3. Use constant scale difference with `OobScaleFpdec`
+
+With `ConstScaleFpdec`, scale difference is a compile-time constant computed from
+const generics, so the compiler can perform many optimizations, such as removing
+branches and optimizing division by a constant. With `OobScaleFpdec`, however,
+scale difference is supplied by the caller as an argument; if it is not a constant,
+the compiler cannot apply constant optimizations.
+
+Therefore, you should use a *constant* scale difference with `OobScaleFpdec`
+whenever possible.
+
+Use the `OobScaleFpdec` example from the [Specify Scale](#specify-scale) section above.
+When each market is created, the corresponding `base_asset_scale` and `quote_asset_scale`
+are already determined, then you can set:
+
+```text
+price_scale = DIFF_SCALE + quote_asset_scale - base_asset_scale
+```
+
+Then call `OobScaleFpdec::checked_mul()` with the constant `DIFF_SCALE`
+and get constant optimizations from compiler.
+
+In practice, `DIFF_SCALE` must be a compile-time constant or a literal visible at
+the call site, not a value read from a runtime struct field.
 
 
 # License
