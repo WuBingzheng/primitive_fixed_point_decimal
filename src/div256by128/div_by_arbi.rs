@@ -1,33 +1,9 @@
 //! Divide a 256-bit product by a 128-bit divisor for `calc_mul_div`.
 
-use crate::Rounding;
-
 const MASK: u128 = u64::MAX as u128;
 
-// Round the magnitude before the caller applies the sign.
-pub(super) fn rounded(
-    hi: u128,
-    lo: u128,
-    d: u128,
-    negative: bool,
-    rounding: Rounding,
-) -> Option<u128> {
-    let (q, r) = div_rem(hi, lo, d)?;
-    if r == 0 {
-        return Some(q);
-    }
-    let increment = match rounding {
-        Rounding::TowardsZero => false,
-        Rounding::AwayFromZero => true,
-        Rounding::Floor => negative,
-        Rounding::Ceiling => !negative,
-        Rounding::Round => r >= d - r,
-    };
-    q.checked_add(increment as u128)
-}
-
 // Return the quotient and remainder of (hi, lo) / d.
-fn div_rem(hi: u128, lo: u128, d: u128) -> Option<(u128, u128)> {
+pub fn div_rem(hi: u128, lo: u128, d: u128) -> Option<(u128, u128)> {
     if hi >= d {
         return None; // division by zero or quotient overflow
     }
@@ -217,7 +193,6 @@ mod tests {
             assert_eq!(div_rem(d, 0, d), None);
             // d * 2^128 - 1 gives the largest quotient and remainder.
             assert_eq!(div_rem(d - 1, u128::MAX, d), Some((u128::MAX, d - 1)));
-            assert_eq!(rounded(d - 1, u128::MAX, d, false, Rounding::Ceiling), None);
         }
     }
 

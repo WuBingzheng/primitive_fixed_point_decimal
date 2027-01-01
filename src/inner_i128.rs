@@ -1,6 +1,4 @@
-use div_pow10::bit128;
-
-use crate::div_u256;
+use crate::div256by128;
 use crate::fpdec_inner::FpdecInner;
 use crate::Rounding;
 
@@ -77,7 +75,7 @@ impl FpdecInner for i128 {
 
         let (mhigh, mlow) = mul2(self.unsigned_abs(), b.unsigned_abs());
         let negative = (self ^ b ^ c) < 0;
-        let q = div_u256::rounded(mhigh, mlow, c.unsigned_abs(), negative, rounding)?;
+        let q = rounded_div(mhigh, mlow, c.unsigned_abs(), negative, rounding)?;
 
         if negative {
             if q > (i128::MAX as u128 + 1) {
@@ -113,7 +111,11 @@ impl FpdecInner for i128 {
             divident / exp as u128
         } else {
             // use double-128-bit
-            let (q, _) = bit128::mul_div(ua, ub, extra, i as u32)?;
+            let (high0, low0) = mul2(ua, ub);
+            let (low1, carry) = low0.overflowing_add(extra);
+            let high1 = high0 + carry as u128;
+
+            let (q, _) = div256by128::div_rem_by_pow10(high1, low1, i as u32)?;
 
             // check overflow
             if q > (i128::MAX as u128 + (!is_pos as u128)) {
@@ -214,7 +216,7 @@ impl FpdecInner for u128 {
         }
 
         let (mhigh, mlow) = mul2(self, b);
-        div_u256::rounded(mhigh, mlow, c, false, rounding)
+        rounded_div(mhigh, mlow, c, false, rounding)
     }
 
     fn calc_mul_div_exp(self, b: Self, i: usize, rounding: Rounding) -> Option<Self> {
@@ -231,7 +233,12 @@ impl FpdecInner for u128 {
             let divident = self * b + extra;
             Some(divident / exp)
         } else {
-            bit128::mul_div(self, b, extra as u128, i as u32).map(|(q, _r)| q)
+            // use double-128-bit
+            let (high0, low0) = mul2(self, b);
+            let (low1, carry) = low0.overflowing_add(extra);
+            let high1 = high0 + carry as u128;
+
+            div256by128::div_rem_by_pow10(high1, low1, i as u32).map(|(q, _r)| q)
         }
     }
 
@@ -244,6 +251,22 @@ impl FpdecInner for u128 {
         }
         self.do_rounding_div(b, rounding)
     }
+}
+
+// Round (hi, lo) / d before the caller applies the sign.
+fn rounded_div(hi: u128, lo: u128, d: u128, negative: bool, rounding: Rounding) -> Option<u128> {
+    let (q, r) = div256by128::div_rem(hi, lo, d)?;
+    if r == 0 {
+        return Some(q);
+    }
+    let increment = match rounding {
+        Rounding::TowardsZero => false,
+        Rounding::AwayFromZero => true,
+        Rounding::Floor => negative,
+        Rounding::Ceiling => !negative,
+        Rounding::Round => r >= d - r,
+    };
+    q.checked_add(increment as u128)
 }
 
 // calculate: a * b = (mhigh,mlow)
@@ -297,6 +320,16 @@ mod tests {
     fn test_mul_div_some() {
         check_calc_mul_div_signs(120, 7, 14);
         check_calc_mul_div_signs(120, 7, 17);
+    }
+
+    #[test]
+    fn test_rounded_div_overflow() {
+        for d in [3, 1 << 64, (1 << 96) + 1, 1 << 127, u128::MAX] {
+            assert_eq!(
+                rounded_div(d - 1, u128::MAX, d, false, Rounding::Ceiling),
+                None
+            );
+        }
     }
     #[test]
     fn test_mul_div_big() { // TODO

@@ -18,7 +18,7 @@
 // |                  u8,u16,u32,u64    |  |               u128    |
 // +------------------------------------+  +-----------------------+
 mod const_scale_fpdec;
-mod div_u256;
+mod div256by128;
 mod fpdec_inner;
 mod inner_i128;
 mod inner_shorts;
