@@ -1,3 +1,9 @@
+# v1.7.1 (2027-01-02)
+
+- Fix edge case in calling `div-pow10`.
+- Saturate result in round() if overflow.
+- Add compile-time const assert for `diff_scale` in mul and div operations.
+
 # v1.7.0 (2026-12-22)
 
 - Add `saturating_*` operations.
