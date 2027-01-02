@@ -1,5 +1,5 @@
 use crate::div256by128;
-use crate::fpdec_inner::FpdecInner;
+use crate::fpdec_inner::{rounding_increment, FpdecInner};
 use crate::Rounding;
 
 macro_rules! common_consts {
@@ -296,13 +296,7 @@ fn bit128_rounded_div(
     if r == 0 {
         return Some(q);
     }
-    let increment = match rounding {
-        Rounding::TowardsZero => false,
-        Rounding::AwayFromZero => true,
-        Rounding::Floor => negative,
-        Rounding::Ceiling => !negative,
-        Rounding::Round => r >= d - r,
-    };
+    let increment = rounding_increment(rounding, negative, || r.cmp(&(d - r)));
     q.checked_add(increment as u128)
 }
 

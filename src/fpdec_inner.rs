@@ -1,6 +1,7 @@
 use crate::{ParseError, Rounding};
 
 use core::{
+    cmp::Ordering,
     fmt,
     mem::MaybeUninit,
     num::{IntErrorKind, ParseIntError},
@@ -13,6 +14,26 @@ use num_traits::{
     ops::wrapping::WrappingAdd,
     AsPrimitive, Num,
 };
+
+// Whether rounding increases the magnitude of a truncated quotient by one.
+//
+// Callers must handle exact division (zero remainder) before calling.
+//
+// `half_cmp` compares the remainder with the other half of the denominator and
+// is only called for `Rounding::Round`.
+#[inline]
+pub fn rounding_increment<F>(rounding: Rounding, negative: bool, half_cmp: F) -> bool
+where
+    F: FnOnce() -> Ordering,
+{
+    match rounding {
+        Rounding::Round => half_cmp() != Ordering::Less,
+        Rounding::Floor => negative,
+        Rounding::Ceiling => !negative,
+        Rounding::TowardsZero => false,
+        Rounding::AwayFromZero => true,
+    }
+}
 
 /// The trait for underlying representation.
 ///
@@ -69,35 +90,21 @@ pub trait FpdecInner:
         match b.checked_mul(&exp) {
             Some(p) => self.rounding_div(p, rounding),
             None => {
-                let is_pos = self ^ b >= Self::ZERO;
-                let c = match rounding {
-                    Rounding::TowardsZero => false,
-                    Rounding::AwayFromZero => self != Self::ZERO,
-                    Rounding::Floor => {
-                        if is_pos {
-                            false
-                        } else {
-                            self != Self::ZERO
-                        }
-                    }
-                    Rounding::Ceiling => {
-                        if !is_pos {
-                            false
-                        } else {
-                            self != Self::ZERO
-                        }
-                    }
-                    Rounding::Round => match b.checked_mul(&(exp >> 1)) {
-                        Some(p) => self.unsigned_abs() >= p.unsigned_abs(),
-                        None => false,
-                    },
-                };
-                if !c {
+                if self.is_zero() {
+                    return Some(Self::ZERO);
+                }
+                let negative = self ^ b < Self::ZERO;
+                let increment =
+                    rounding_increment(rounding, negative, || match b.checked_mul(&(exp >> 1)) {
+                        Some(p) => self.unsigned_abs().cmp(&p.unsigned_abs()),
+                        None => Ordering::Less,
+                    });
+                if !increment {
                     Self::ZERO
-                } else if is_pos {
-                    Self::ONE
-                } else {
+                } else if negative {
                     Self::ZERO - Self::ONE
+                } else {
+                    Self::ONE
                 }
             }
             .into(), // Some()
@@ -201,44 +208,19 @@ pub trait FpdecInner:
         if remain == Self::ZERO {
             return Some(q);
         }
-
-        if (self ^ b) >= Self::ZERO {
-            // unsigned types, or signed types and self and b have same sign
-            match rounding {
-                Rounding::Floor | Rounding::TowardsZero => q,
-                Rounding::Ceiling | Rounding::AwayFromZero => q + Self::ONE,
-                Rounding::Round => {
-                    if b >= Self::ZERO {
-                        if remain >= b - remain {
-                            q + Self::ONE
-                        } else {
-                            q
-                        }
-                    } else {
-                        if remain <= b - remain {
-                            q + Self::ONE
-                        } else {
-                            q
-                        }
-                    }
-                }
-            }
+        let negative = self ^ b < Self::ZERO;
+        let increment = rounding_increment(rounding, negative, || {
+            let r = remain.unsigned_abs();
+            let d = b.unsigned_abs();
+            r.cmp(&(d - r))
+        });
+        if !increment {
+            Some(q)
+        } else if negative {
+            Some(q - Self::ONE)
         } else {
-            // signed types and self and b have different sign.
-            match rounding {
-                Rounding::Floor | Rounding::AwayFromZero => q - Self::ONE,
-                Rounding::Ceiling | Rounding::TowardsZero => q,
-                Rounding::Round => {
-                    let r = remain.unsigned_abs();
-                    if r >= b.unsigned_abs() - r {
-                        q - Self::ONE
-                    } else {
-                        q
-                    }
-                }
-            }
+            Some(q + Self::ONE)
         }
-        .into() // Some()
     }
 
     // INTERNAL
