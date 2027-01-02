@@ -26,3 +26,18 @@ default-features = false
 version = "1"
 optional = true
 default-features = false
+
+[dev-dependencies]
+criterion = { version = "0.7", features = ["html_reports"] }
+
+[[bench]]
+name = "mul"
+harness = false
+
+[[bench]]
+name = "round"
+harness = false
+
+[[bench]]
+name = "div"
+harness = false
